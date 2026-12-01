@@ -11,33 +11,37 @@ import { appConfig } from '../../../core/config/app-config.js'
 import { useAppSessionStore } from '../../../store/app-session.js'
 import { getSettingsApi } from '../../settings/api/index.js'
 import { getJSPluginApi } from '../api/index.js'
+import { orderedNavigationKeys, pluginNavigationKey } from '../../../shared/nav/navigation-order.js'
 import { filterActivePluginTabs, type TabConfig } from './tab-config.js'
 import type { JSPlugin } from '../../../models/jsplugin.js'
 
 export const MAX_NAVIGATION_TABS = 12
 
-export function navigationTabCount(config: TabConfig, plugins: JSPlugin[]): number {
-  return 2 + Number(config.showLibrary) + filterActivePluginTabs(config.pluginTabs, plugins).length
+export function maxVisibleNavTabs(config: TabConfig): number {
+  return MAX_NAVIGATION_TABS - Number(!config.showHome)
 }
 
-/** Replace only active slots so disabling a plugin does not erase its preferred position. */
-export function reorderActivePluginTabs(
-  config: TabConfig,
-  plugins: JSPlugin[],
-  paths: string[],
-): TabConfig {
-  const active = filterActivePluginTabs(config.pluginTabs, plugins)
-  const byPath = new Map(active.map((tab) => [tab.entryPath, tab]))
-  const ordered = [...new Set(paths)].flatMap((path) =>
-    byPath.has(path) ? [byPath.get(path)!] : [],
-  )
-  ordered.push(...active.filter((tab) => !paths.includes(tab.entryPath)))
+export function navigationTabCount(config: TabConfig, plugins: JSPlugin[]): number {
+  return 1 + Number(config.showHome) + Number(config.showLibrary)
+    + filterActivePluginTabs(config.pluginTabs, plugins).length
+}
+
+/** Retain the slots of temporarily inactive plugins. */
+export function reorderNavigation(config: TabConfig, keys: string[]): TabConfig {
+  const current = orderedNavigationKeys(config)
+  const known = new Set(current)
+  const ordered = [...new Set(keys)].filter((key) => known.has(key))
+  const moving = new Set(ordered)
   let index = 0
+  const navigationOrder = current.map((key) => moving.has(key) ? ordered[index++]! : key)
+  const tabs = new Map(config.pluginTabs.map((tab) => [pluginNavigationKey(tab.entryPath), tab]))
   return {
     ...config,
-    pluginTabs: config.pluginTabs.map((tab) =>
-      byPath.has(tab.entryPath) ? ordered[index++]! : tab,
-    ),
+    navigationOrder,
+    pluginTabs: navigationOrder.flatMap((key) => {
+      const tab = tabs.get(key)
+      return tab ? [tab] : []
+    }),
   }
 }
 

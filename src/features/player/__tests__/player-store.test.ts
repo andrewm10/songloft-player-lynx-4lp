@@ -7,7 +7,7 @@ import type { MockSongloftAudio } from '../../../native/mock-audio.js'
 import type { AudioEvent, AudioLoadOptions } from '../../../native/audio-types.js'
 import { songUrl } from '../store/player-store.js'
 import { resetVideoModuleForTests } from '../../../native/video.js'
-import { resetLoadedSongForTests, restorePlaybackState, usePlayerStore } from '../store/player-store.js'
+import { executeRemotePlaybackAction, resetLoadedSongForTests, restorePlaybackState, usePlayerStore } from '../store/player-store.js'
 
 /**
  * Player-store ↔ mock-audio bridge. Uses the real singleton store + mock audio
@@ -808,6 +808,10 @@ describe('togglePlay when the engine holds nothing (cold start, auto-resume off)
 
     expect(loadSpy).toHaveBeenCalledTimes(1)
     expect(usePlayerStore.getState().isPlaying).toBe(true)
+    // The restored progress must reach the engine, not just the UI. Without
+    // forwarding currentTime, playAtIndex resets to 0 and the first play jumps
+    // back to the start of a song the user had already listened into.
+    expect(audio.lastLoad?.opts).toMatchObject({ initialPositionMs: 42_000, autoplay: true })
     loadSpy.mockRestore()
   })
 
@@ -1283,4 +1287,44 @@ describe('background queue fill (songloft-player-lynx#9)', () => {
 
     expect(usePlayerStore.getState().playlist).toEqual([])
   })
+})
+
+test('playing after singlePlay completion restarts the completed song from zero', async () => {
+  const audio = getAudio() as MockSongloftAudio
+  usePlayerStore.getState().setPlayMode('singlePlay')
+  await usePlayerStore.getState().playPlaylist([song(1, 5)], 0)
+  await flush()
+  await usePlayerStore.getState().seek(4_500)
+  usePlayerStore.getState()._onCompleted()
+  expect(usePlayerStore.getState().playlistCompleted).toBe(false)
+  await usePlayerStore.getState().togglePlay()
+  await flush()
+  expect(audio.lastLoad?.opts?.initialPositionMs ?? 0).toBe(0)
+  expect(usePlayerStore.getState().currentTime).toBe(0)
+})
+
+
+test('remote next at the end of ordered playback reports a conflict', async () => {
+  const queue = [song(11, 90), song(12, 90)]
+  await usePlayerStore.getState().playPlaylist(queue, 1)
+  usePlayerStore.getState().setPlayMode('order')
+  expect(await executeRemotePlaybackAction('next', undefined, async () => {})).toBe('conflict')
+  expect(usePlayerStore.getState().currentSong?.id).toBe(12)
+})
+
+test('remote next revalidates its lease after loading before it starts audio', async () => {
+  await usePlayerStore.getState().playPlaylist([song(11, 90), song(12, 90)])
+  const audio = getAudio()
+  const play = vi.spyOn(audio, 'play')
+  let checks = 0
+  try {
+    const result = await executeRemotePlaybackAction('next', undefined, async () => {
+      if (++checks === 3) throw new Error('lease replaced during load')
+    })
+    expect(result).toBe('unavailable')
+    expect(checks).toBe(3)
+    expect(play).not.toHaveBeenCalled()
+  } finally {
+    play.mockRestore()
+  }
 })

@@ -1,5 +1,256 @@
 # 进展与交接（PROGRESS）
 
+<a id="library-editor-sort-boundaries"></a>
+
+## 2026-11-30 · 曲库自定义视图拖动越界 / Dragging across library view groups
+
+在 Android dev `5fde538ffd9e2b24429a6f94f63d70b2e1ae8317` 中，先把「本地歌单」和「电台」分别拖到各自分组的第一项，再向上拖动歌曲组的最后一项「网络」。拖动中的歌曲行能盖住歌单，松手后按歌曲组内的顺序保存。修复让每组的行容器独立限制排序距离和绘制区域。仅增加距离限制的版本在 Android 上仍出现过跨组绘制。
+
+On Android dev `5fde538ffd9e2b24429a6f94f63d70b2e1ae8317`, moving Local Playlists and Radio to the tops of their groups, then dragging the last Songs row (Remote) up, drew that row over the playlists. Releases and saves kept the order within each group. The fix gives each row container its own sort boundary, stacking context, and clip. The distance limit alone still allowed a row to be drawn outside its group on Android.
+
+Android 14 x86_64 模拟器使用同一发布版宿主换入候选 Lynx bundle，安装后的 APK SHA-256 与本地文件一致。按原顺序复测，第三次手势的六张采样截图中，被拖的「网络」留在歌曲区域，歌单区域保持原位。松手后「本地歌单」排在歌单组第一项，「网络」「电台」「音乐」「本地」依次排在歌曲组。另一次滚动后把「标签」拖到分类首项，拖动行留在分类区域。两次保存均通过真实 HTTP 接口读回预期顺序和原可见性。
+
+The Android 14 x86_64 emulator used the same released native host with the candidate Lynx bundle. The installed APK matched the locally packaged checksum. In six sampled frames during the third gesture, Remote stayed in Songs and the playlist rows stayed in place. After release, Local Playlists was first in Playlists, and Songs read Remote, Radio, Music, Local. After scrolling, Tags stayed in Categories while it moved to the first row. HTTP readback confirmed the expected order and visibility after both saves.
+
+Linux x86_64、Node 22.17.1、Docker Chrome 121 对接临时 SQLite 后端。旧版触摸拖动越过目标时可把行带入相邻组。候选版使用触摸试了连续三次末项上移及滚动后的分类排序，并用鼠标验证首项下移。拖动时无跨组覆盖，松手换位与后端读回一致。
+
+Linux x86_64, Node 22.17.1, and Docker Chrome 121 used a temporary SQLite backend. Touch-dragging past a destination could put the baseline row into a neighboring group. The candidate covered three consecutive upward moves and category sorting after a scroll with touch, plus a downward move with the mouse. Rows stayed within their groups during movement, and saved order matched each drop.
+
+代码与测试 diff SHA-256 为 `1d1a62775427841804ec0a4afb9befb24f23cd5f5438c6ecac54dad25983504b`。旧实现的新增边界回归失败，另九项编辑器测试通过。最终 `tsc -b`、Lynx/Web 构建、内嵌 Web 打包、112 项定向测试通过。全量初跑因漏执行 Web Core 安装补丁及并发重建产物失败四项。补齐夹具后，全量 Vitest 381 个文件、3975 项全部通过。Android 真机及其他原生平台未测。
+
+The source and test diff SHA-256 is `1d1a62775427841804ec0a4afb9befb24f23cd5f5438c6ecac54dad25983504b`. The new boundary regression failed on the old implementation, with the other nine editor tests passing. The final `tsc -b`, Lynx/Web build, embedded Web packaging, and all 112 focused tests passed. A missing Web Core postinstall patch and a concurrent rebuild caused four failures on the first full run. After restoring the fixtures, the full Vitest run passed all 3,975 tests in 381 files. Physical Android devices and other native platforms were not tested.
+
+<a id="issue-601-web-worker-startup"></a>
+
+## 2026-11-30 · #601 Web Worker 启动 / Web worker startup
+
+Linux WebKit 15.4 在 HTTPS 下复现首屏超时。主线程就绪后，bundle 返回 200 并完成解码。后台 Worker 加载 `lynx-core-chunk.js` 时抛出 `SyntaxError: Unexpected token '{'`。将该分块中的 8 处单一赋值改为静态字段后，Linux WebKit 15.4 打开登录页。复制诊断记录实际 bundle 请求、HTTP 状态、解码和 Worker 错误。 [真机跟进](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
+
+Linux WebKit 15.4 reproduced the timeout over HTTPS. The main-thread realm was ready and the bundle returned 200 and decoded. The background worker threw `SyntaxError: Unexpected token '{'` while loading `lynx-core-chunk.js`. Replacing the eight simple assignments with static fields restored Login in Linux WebKit 15.4. The copyable diagnostics record the actual request, HTTP status, decoding, and worker errors. [Device follow-up](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
+
+Lynx 基线 `5fde538ffd9e2b24429a6f94f63d70b2e1ae8317`，源码与测试 diff SHA-256 `383eb529d9d9f74a9f467843f5fbdcc3676da0e798951d1c4a90beda0145efe0`。主仓库基线 `59ebad74ce2932ed152a6a4fb836894f8246d982`。Linux amd64、Node 22.17.1、Go 1.26.0。5 项宿主诊断断言和 1 项产物断言在隔离基线按预期失败。候选的 23 项定向 Vitest、95 项发布检查、类型检查、Lynx/Web 构建及 Go 内嵌编译均通过。
+
+Lynx baseline `5fde538ffd9e2b24429a6f94f63d70b2e1ae8317`, with source and test diff SHA-256 `383eb529d9d9f74a9f467843f5fbdcc3676da0e798951d1c4a90beda0145efe0`. Go repository baseline `59ebad74ce2932ed152a6a4fb836894f8246d982`. Linux amd64, Node 22.17.1, and Go 1.26.0. Five host diagnostics assertions and one packaged-output assertion failed as expected on the isolated baseline. The candidate passed 23 targeted Vitest checks, 95 release checks, type checking, the Lynx and Web builds, and the embedded Go build.
+
+Linux WebKit 15.4、16.4、17.4 与 Docker Chrome 121 均从 HTTPS 子路径打开内嵌版登录页。Linux WebKit 15.4 另外验证了独立版。Docker Chrome 实际点击复制，区分了 bundle 404、HTTP 200 后解码失败、Worker 入口 404 和 bundle 响应延迟。延迟的首屏渲染后，提示自动收起。Not run：iPhone 设备复测，报告中的 iOS 17 个案原因待确认。
+
+Linux WebKit 15.4, 16.4, and 17.4 and Docker Chrome 121 opened embedded Login from an HTTPS subpath. Linux WebKit 15.4 also opened standalone Login. Real Copy clicks in Docker Chrome distinguished a bundle 404, failed decoding after HTTP 200, a worker entry 404, and a delayed bundle response. The panel closed when the late screen rendered. Not run: iPhone retesting. The cause of the reported iOS 17 case remains open.
+
+<a id="issue-601-web-startup"></a>
+
+## 2026-11-30 · Web 启动白屏 / Blank Web startup screen
+
+缺少可构造样式表 API 时，宿主页使用普通样式节点注入滚动规则。首屏等待超过 8 秒时，宿主页显示启动阶段及复制诊断入口，首屏出现后自动收起。浏览器拒绝写入剪贴板时可手动复制选中的文本。[songloft-org/songloft#601](https://github.com/songloft-org/songloft/issues/601)
+
+The host uses a regular style element for the scroll rules when constructable stylesheets are unavailable. After eight seconds without the first screen, it shows a startup stage and a copyable report. The panel closes when content appears and offers selected text if the clipboard write fails. [songloft-org/songloft#601](https://github.com/songloft-org/songloft/issues/601)
+
+Lynx 基线 `b9b295a784b87944e4b3f0920eb8514179190a23`，源码与测试 diff SHA-256 `a2377630e1c4ef647c7521d2efb5981d58fac90df79327394e9c0114d8d80eec`。Go 主仓库基线 `c43bbb0fa4eb4be144dc87e63eadf15dae3ef34d`。Linux amd64、Node 22.17.1、Go 1.26.0。四项新增回归在隔离的旧宿主页上失败，修复后通过。全量 Vitest 通过 380 个文件、3970 项测试。`tsc -b`、Lynx/Web 构建和本地 Go 内嵌包编译通过。
+
+Lynx baseline `b9b295a784b87944e4b3f0920eb8514179190a23` with source and test diff SHA-256 `a2377630e1c4ef647c7521d2efb5981d58fac90df79327394e9c0114d8d80eec`. Go repository baseline `c43bbb0fa4eb4be144dc87e63eadf15dae3ef34d`. Linux amd64, Node 22.17.1, and Go 1.26.0. Four added regressions failed against the isolated old host page and passed with the fix. Vitest passed 3,970 tests in 380 files. `tsc -b`, the Lynx and Web builds, and a local embedded Go build passed.
+
+Docker Chrome 121 在非安全 LAN HTTP 下禁用样式表 API。v2.13.13 发布二进制出现白屏，当前内嵌候选从 `/songloft/` 打开登录页。独立部署验证了入口 404、损坏的 WASM、延迟 Worker 和迟到首屏。内嵌部署实际点击复制及重新加载后进入登录页。Linux WebKit 16.4、17.0、17.4 可打开发布版及两种候选部署的登录页，禁用样式表 API 后候选仍能启动。17.4 还用鼠标验证了入口 404 后的手动复制与重新加载。Not run：报告人的 iPhone、iOS Safari/Chrome/夸克真机。
+
+On non-secure LAN HTTP, disabling the stylesheet API in Docker Chrome 121 left the v2.13.13 release binary blank. The embedded candidate opened Login at `/songloft/` with the same fixture. The standalone candidate covered an entry 404, invalid WASM, a delayed worker, and late content. Real Copy and Reload clicks on the embedded candidate returned to Login. Linux WebKit 16.4, 17.0, and 17.4 opened Login in the release and both candidate deployments. The candidate also started with the stylesheet API disabled. Mouse clicks in 17.4 exercised the manual copy and reload paths after an entry 404. Physical iPhones running Safari, Chrome, or Quark remain untested.
+
+<a id="issue-599-mini-menu"></a>
+
+## 2026-11-30 · 插件页迷你播放栏菜单 / Mini-player menu on plugin pages
+
+旧版在已安装的 HTML 插件上方显示「更多」菜单，三项都能收到鼠标按下，但收不到松开和点击。对「歌曲信息」调用 DOM `.click()` 可以打开详情。现在面板和遮罩作为播放栏的兄弟节点渲染，栏内的按钮继续拦截冒泡。[songloft-org/songloft#599 跟进反馈](https://github.com/songloft-org/songloft/issues/599#issuecomment-7266930947)
+
+The baseline drew the More menu over an installed HTML plugin. All three rows received mouse-down and missed mouse-up and click. DOM `.click()` on Song info opened the dialog. The panel and backdrop now render as siblings of the bar, and the trigger still stops its tap inside the bar. [songloft-org/songloft#599 follow-up](https://github.com/songloft-org/songloft/issues/599#issuecomment-7266930947)
+
+基线 `d15adfcc924197f2e732b4407f27dded45a756ee`，源码和测试 diff SHA-256 `9caa946bd46ec6072f860e96d576fc9545703e550c6144c35bfd7869c6f2d1b3`。Linux x86_64、Node 22.17.1、Go 1.26.0。结构回归在隔离基线因遮罩仍在栏内失败，修复后通过。 `tsc -b`、Vitest 全量（380 个文件、3964 项）、Rspeedy 构建（Lynx 和 Web）及嵌入式 Web 资源打包通过。
+
+Baseline `d15adfcc924197f2e732b4407f27dded45a756ee` with source and test diff SHA-256 `9caa946bd46ec6072f860e96d576fc9545703e550c6144c35bfd7869c6f2d1b3`. Linux x86_64, Node 22.17.1, and Go 1.26.0. The regression failed on the isolated baseline because the backdrop was still inside the bar. It passed with the fix. `tsc -b`, full Vitest (3,964 tests in 380 files), the Lynx and Web builds, and embedded Web packaging passed.
+
+Docker Chrome 121 对接真实后端，安装声明宿主播放栏的 HTML 测试插件并播放扫描入库的音频。812px 和 1100px 均用鼠标打开歌曲信息、均衡器和睡眠定时，点击插件区域上的遮罩可退出菜单，iframe 文档和按钮状态保留。390px 触摸模拟下，迷你栏播放暂停正常，「更多」入口隐藏。Not run：Edge、Windows/macOS 桌面安装包、移动端真机。
+
+Docker Chrome 121 used a real backend, an installed HTML fixture that opted into the host bar, and a scanned audio file. At 812px and 1100px, mouse clicks opened Song info, Equalizer, and Sleep timer. Clicking the backdrop over the plugin dismissed the menu and preserved the iframe document and button state. A 390px touch simulation confirmed the bar's pause control and hidden More button. Not run: Edge, packaged Windows and macOS clients, and physical mobile devices.
+
+<a id="issue-599"></a>
+
+## 2026-11-27 · 插件复用宿主播放器 / Host playback UI for plugins
+
+插件包可通过 `static/songloft-ui.json` 声明宿主播放栏。活动插件页可打开宿主队列或全屏播放页。打开全屏时记录插件入口和路由参数，关闭后按原入口返回。[songloft-org/songloft#599](https://github.com/songloft-org/songloft/issues/599) · [SDK 接口](../reference/plugin-client-sdk.md#宿主播放栏与播放页面)
+
+Plugins can opt into the host bar with `static/songloft-ui.json`. The active page can open the host queue or fullscreen player. Fullscreen navigation carries the plugin route and its original parameters for the return trip. [songloft-org/songloft#599](https://github.com/songloft-org/songloft/issues/599) · [SDK methods](../en/reference/plugin-client-sdk.md#host-player-bar-and-playback-screens)
+
+基线 `960fed9494ed316bb75860343fcd4f19d014e915`，源码和测试 diff SHA-256 `e3929c70a097c209d9be45d61d0e5dbcda615ccbd852879024c80fa2e709d87f`。Linux x86_64、Node 22.17.1、Go 1.26.0。新增返回测试的同一输入在基线上解析为首页。最终的 `pnpm exec tsc -b`、全量 `pnpm test`（3959 项）和 `pnpm run build` 均通过，生成 Lynx 与 Web bundle。
+
+Baseline `960fed9494ed316bb75860343fcd4f19d014e915` with source and test diff SHA-256 `e3929c70a097c209d9be45d61d0e5dbcda615ccbd852879024c80fa2e709d87f`. Linux x86_64, Node 22.17.1, and Go 1.26.0. The baseline resolver returned Home for the new return-route test input. The final `pnpm exec tsc -b`, full `pnpm test` run (3,959 tests), and `pnpm run build` passed. The build produced Lynx and Web bundles.
+
+Docker Chrome 121 在 390px 和 1100px 实测已安装的两个 HTML 插件和一首测试歌曲。播放后，声明插件的 iframe 分别让出 64px 和 65px，普通插件隐藏播放栏。两个插件都能打开队列，关闭全屏后返回原 Tab 并保留 iframe 文档。原生设备未运行。
+
+Docker Chrome 121 exercised two installed HTML plugins and a fixture song at 390px and 1100px. Playback reserved 64px and 65px of iframe space for the opt-in plugin. The default plugin kept the bar hidden. Both plugins opened the queue. Closing fullscreen returned to the original tab with the same iframe document. Native device checks were not run.
+
+<a id="issue-595"></a>
+
+## 2026-11-25 · 播放定位快捷按钮 / Playback location shortcuts
+
+首页可以直接打开当前播放来源歌单，详情页可以清除搜索并定位当前歌曲。旧候选在搜索结果切回全量列表时显示了 20 首，但首次续页调用仍落在旧查询上。详情页现在在查询观察器切换后续页，并等待后台刷新结束。列表用既有滚动机制落位，重复点击同一首可以重新定位。[songloft-org/songloft#595](https://github.com/songloft-org/songloft/issues/595)
+
+Home opens the source playlist for current playback. Playlist details clear the search and locate the current track. The earlier candidate showed the first 20 songs after clearing the search, but sent the initial next-page call to the previous query. Playlist details now paginate after the query observer switches and after any background refresh. The list uses its existing scrolling behavior and accepts repeated requests for the same track. [songloft-org/songloft#595](https://github.com/songloft-org/songloft/issues/595)
+
+基线 `936146e8ce7ef79a37d596641b44d2dc14a5c97f`，源码与测试 diff SHA-256 `516628460ab122224e4796b5f46089592e5ecf49a7412e1a443ab7bfb581e52c`。Linux x86_64、Node 22.17.1 和 Go 1.26.0。旧源码上两条入口回归因按钮缺失而失败。恢复旧刷新判断时，续页回归因提前请求而失败。Docker Chrome 121 在 390px 和 1366px 用真实后端播放 65 首测试歌单的最后一首，验证了首页打开隐藏歌单、从单条搜索结果自动续页至第 65 首，以及滚离后再次定位。Android Debug APK 编译通过。
+
+Baseline `936146e8ce7ef79a37d596641b44d2dc14a5c97f`, with source and test diff SHA-256 `516628460ab122224e4796b5f46089592e5ecf49a7412e1a443ab7bfb581e52c`. Linux x86_64, Node 22.17.1, and Go 1.26.0. Two shortcut regressions failed on the baseline because the controls were absent. Restoring the previous refresh check made the pagination regression fail because it requested the next page early. Docker Chrome 121 at 390px and 1366px played the last track of a 65-track fixture on a real backend. It opened a hidden playlist from Home, loaded through track 65 from one filtered result, and located the same track again after scrolling away. The Android Debug APK built successfully.
+
+最终 `pnpm exec tsc -b`、`pnpm test`（376 文件、3,939 项）、`pnpm run build`（Lynx 与 Web）、`assembleDebug` 和 `git diff --check` 均通过。Android 14 模拟器安装包内的 Lynx bundle 与本次构建摘要一致。点击测试歌曲后，服务端播放流返回 200，播放记录返回 204。暂停后从首页打开隐藏歌单，详情初始显示第 1 首，点击定位触发三次续页并在视口显示高亮的第 65 首。Not run：报告人的 Android 真机和桌面安装包。
+
+The final `pnpm exec tsc -b`, `pnpm test` (3,939 tests across 376 files), `pnpm run build` (Lynx and Web), `assembleDebug`, and `git diff --check` passed. The APK installed on the Android 14 emulator contained the verified Lynx bundle. Tapping the fixture track returned HTTP 200 for the stream and 204 for the play record. After pausing, Home opened the hidden playlist. The details initially displayed track 1. Tapping locate loaded three more pages and brought the highlighted track 65 into the viewport. Not run: the reporter’s Android phone and packaged desktop apps.
+
+<a id="issue-593"></a>
+
+## 2026-11-25 · 播放器快退和快进 10 秒 / 10-second playback jumps
+
+全屏播放器在播放键两侧增加快退和快进，播放模式和收藏移到工具行。迷你播放栏按自身宽度显示这两个入口，并保留「仅播放」偏好。直播和未知时长的音源禁用相对跳转。[songloft-org/songloft#593](https://github.com/songloft-org/songloft/issues/593)
+
+在 Linux x86_64 和 Node 22.17.1 上，基线 `02def364483c15ade0a3aa4d2a972bc0b5454083` 的新增三条用例均因缺少按钮失败。候选源码和测试差异的 SHA-256 为 `a05eb8108e8046bd7fe879af9cf9a1b29f19ca87773f0d67e72d15b327a75703`。类型检查、Vitest 全量 3934 项、最终定向检查 28 项和 Lynx／Web 构建通过。Docker Chrome 用真实后端与测试音频验证 320、390、768、1366、1920 像素宽的全屏控件及 568×320、844×390、1024×420 横向布局，在桌面底栏实测跳转及缩窗后恢复显示。播放和暂停两态、首尾边界通过。原生设备未验证。
+
+The full player puts rewind and forward beside playback and moves play mode and favorites to the tool row. The mini player uses its own width to decide whether to show the new controls and respects the play-only preference. Relative seeking is disabled for live and unknown-duration media. [songloft-org/songloft#593](https://github.com/songloft-org/songloft/issues/593)
+
+On Linux x86_64 with Node 22.17.1, the three new cases failed on baseline `02def364483c15ade0a3aa4d2a972bc0b5454083` because the buttons were absent. The candidate source and test diff has SHA-256 `a05eb8108e8046bd7fe879af9cf9a1b29f19ca87773f0d67e72d15b327a75703`. Type checking, all 3934 Vitest tests, 28 final focused checks, and the Lynx and Web builds passed. Docker Chrome with a real backend and fixture audio covered full-player widths of 320, 390, 768, 1366, and 1920 pixels and landscape sizes of 568×320, 844×390, and 1024×420. It also verified desktop mini-player seeking and visibility after resizing. Playing, paused, start, and end positions were exercised. Native devices were not tested.
+
+## 2026-11-24 · songloft-org/songloft#591 收藏长轮询生命周期
+
+基线为 `2f3010c5beff70b1e2263ff1ecdb47840201c3fb`，修改保留在未提交工作树。收藏变更 watcher 现在把 HTTP 请求纳入自身生命周期，停止或会话切换会立即 abort 在途请求，同一 watcher 重复启动只保留一个运行循环。每次会话固定服务器地址，避免旧订阅跟随全局配置漂移。35 秒接收超时、成功刷新后推进 cursor 和指数退避继续保留。详细记录见 [issue-591.md](issue-591.md)。
+
+`pnpm exec vitest run src/features/library/__tests__/favorite-change-watcher.test.ts src/features/library/__tests__/favorite-changes.test.ts` 通过 8 项；`pnpm exec tsc -b`、`pnpm test`（376 文件 / 3929 项）、`pnpm run build` 和 `pnpm run build:web` 通过。未运行报告人的 Docker 页面长时间复现、原生设备和桌面设备。
+
+The baseline is `2f3010c5beff70b1e2263ff1ecdb47840201c3fb`, with the change kept in the uncommitted working tree. The favorite-change watcher now owns its HTTP request lifetime. Stopping it or changing session state aborts the in-flight request immediately, and calling `run()` twice on one watcher keeps one loop. Each session captures its server address, while the 35-second receive deadline, post-refresh cursor advancement, and exponential backoff remain. See [issue-591.md](issue-591.md).
+
+The focused watcher tests passed 8 cases. `pnpm exec tsc -b`, `pnpm test` (376 files / 3929 tests), `pnpm run build`, and `pnpm run build:web` passed. The reporter's long-lived Docker page, native devices, and desktop devices were not run.
+
+2026-11-25，原版 CI 镜像的嵌套插件页在可控状态帧输入下重现卡片卡顿。对照只清 mark、只清 measure 和临时禁用 User Timing 追踪，将 worker CPU 上升定位到持续累积的 mark。[复查记录](issue-591.md#web-user-timing)
+
+On November 25, controlled status frames reproduced slow panel switches in the nested plugin on the original CI image. Clearing marks, clearing measures, and temporarily disabling User Timing tracing in separate runs traced the rise in worker CPU to accumulating marks. [Follow-up](../en/project/issue-591.md#web-user-timing)
+
+后续升级共享 Lynx npm 依赖并迁移兼容补丁。冻结锁文件安装、类型检查、Vitest 3,941 项、发布脚本 95 项以及 Lynx 和 Web 双产物构建通过。Docker Chrome 在重建后的内嵌 Web 实际登录，语音页持续收到状态帧时未积累 mark。同批 Android Lynx 4.2.0 标准版调试包构建通过，设备运行待验证。[升级验证](issue-591.md#lynx-upgrade)
+
+The shared Lynx npm dependencies and their compatibility patches were upgraded. The frozen lockfile install, type checking, 3,941 Vitest tests, 95 release script tests, and the Lynx and Web builds passed. Docker Chrome signed in on the rebuilt embedded Web client and confirmed that changing status frames did not accumulate marks in the voice page. The standard Android debug APK also built with Lynx 4.2.0. Device testing is pending. [Upgrade verification](../en/project/issue-591.md#lynx-upgrade)
+
+<a id="harmony-shell-plugin-frame"></a>
+
+## 2026-11-23 · 鸿蒙智能音箱热更新白屏 / HarmonyOS smart speaker page blank after bundle update
+
+基线为 `c076d382e477e60797393da8d650319ba4cf3728`，发布脚本、契约及回归测试的未提交差异 SHA-256 为 `783a5452453fc509896063313cd8d84fdf90937efbc692ecdc27a3d919579ace`。将签名清单的最低壳版本按平台生成。HarmonyOS 要求 2.13.13，这一正式 HAP 已包含智能音箱使用的原生插件容器。已受影响的用户可安装该完整 HAP。[Issue #18](https://github.com/songloft-org/songloft-player-lynx/issues/18) · [v0.1.6 发布](https://github.com/songloft-org/songloft-player-lynx/releases/tag/v0.1.6) · [v2.13.13 发布](https://github.com/songloft-org/songloft-player-lynx/releases/tag/v2.13.13)
+
+The baseline is `c076d382e477e60797393da8d650319ba4cf3728`. The uncommitted release script, contract and regression test diff has SHA-256 `783a5452453fc509896063313cd8d84fdf90937efbc692ecdc27a3d919579ace`. The signed manifest now specifies the minimum shell version per platform. HarmonyOS requires 2.13.13, the first stable HAP with the native plugin container used by the smart speaker page. Affected users can install that full HAP. [Issue #18](https://github.com/songloft-org/songloft-player-lynx/issues/18) · [v0.1.6 release](https://github.com/songloft-org/songloft-player-lynx/releases/tag/v0.1.6) · [v2.13.13 release](https://github.com/songloft-org/songloft-player-lynx/releases/tag/v2.13.13)
+
+- 从两个公开 HAP 读取 `ets/modules.abc` 和 `native-host.json`。组件和注册名只存在于 v2.13.13。Linux x86_64 / Node 22.17.1 中，用 Node 加密适配器执行 v0.1.6 的实际 ArkTS 验签代码。原签名清单通过，该壳允许从 0.1.6 更新到 2.13.13。用生产脚本生成并以临时测试密钥签名的候选清单，ArkTS 与客户端 JS 均拒绝 0.1.6 和 2.13.12 壳，接受 2.13.13 壳。
+- 在隔离旧源码上，新增签名清单回归因 HarmonyOS 目标的最低壳版本仍是 0.1.0 而失败。修改后发布工具 95 项、Vitest 376 个文件共 3,928 项、TypeScript 检查及 Lynx、Web 双产物构建通过。
+- Not run：候选 HAP 重编译、报告人设备的安装与智能音箱实测。本次修改涉及发布清单，尚未发布。
+
+- Read `ets/modules.abc` and `native-host.json` from both public HAPs. The component and registration name are present only in v2.13.13. On Linux x86_64 and Node 22.17.1, the v0.1.6 ArkTS verification code accepted the original signed manifest through a Node crypto adapter and allowed the update from 0.1.6 to 2.13.13. A manifest generated by the production release script and signed with a temporary test key was rejected for shells 0.1.6 and 2.13.12 and accepted for 2.13.13 by both ArkTS and client JS checks.
+- The new signed-manifest regression failed on the isolated old source because the HarmonyOS target still required only 0.1.0. All 95 release checks, 3,928 Vitest tests across 376 files, TypeScript checking and both Lynx and Web bundle builds passed with the change.
+- Not run: recompiling a candidate HAP, installing it on the reporter’s device, or exercising the smart speaker there. The manifest change has yet to ship.
+
+<a id="library-search-suggestions"></a>
+
+## 2026-11-23 · 曲库搜索补全 / Library search suggestions
+
+Lynx 基线为 `27df490bb720061d774a03522d361d650a9efc36`，代码与回归测试的未提交 diff SHA-256 为 `aeed884751d20a795702eb85aa5a7585e67e951d5c4f021bdf411b0f8a6578d6`。补全列表从搜索栏移到歌曲视图的绝对定位层，点选候选或确认搜索后收起。Android 输入框回报已填入的标题时，浮层继续收起。
+
+The Lynx baseline is `27df490bb720061d774a03522d361d650a9efc36`. The uncommitted code and regression test diff has SHA-256 `aeed884751d20a795702eb85aa5a7585e67e951d5c4f021bdf411b0f8a6578d6`. Suggestions now occupy an absolutely positioned layer in the song view and close on selection or search confirmation. The layer stays closed when the Android input echoes the chosen title.
+
+- Docker Chromium 121 在 390×720 下访问临时后端并输入 `Aur`。旧版五条候选使工具栏顶部由 172 变为 296，列表顶部由 219 变为 343。候选版的工具栏和列表各保持在 172 和 219，浮层宽度与输入框同为 358。320×720 和 1280×720 下也保持布局稳定，点选候选后搜索结果收敛为一首，按 Enter 能收起候选。
+- Android 14 x86_64 模拟器在 Lynx 4.0.0 中使用 Gboard 输入，旧版的工具栏和列表下移 120 个布局像素。最终 APK 与设备上的 SHA-256 一致。弹出五条候选时输入框、工具栏和列表的位置与尺寸保持一致。点选后等待输入回显，浮层保持收起。再次输入并触摸 Gboard 搜索键也能收起。
+- 初版布局的 Vitest 全量 3,928 项通过。追加了原生回显断言后，移除回显保护的隔离副本在新增断言失败。最终曲库 268 项测试、Lynx 和 Web 构建、TypeScript 检查及 Android `assembleDebug` 通过。真机、iOS 和 HarmonyOS 未运行验证。
+
+- Docker Chromium 121 used the temporary backend at 390×720. Typing `Aur` in the old build moved the toolbar from y=172 to y=296 and the list from y=219 to y=343. The candidate kept them at y=172 and y=219 with the suggestion layer matching the 358-pixel input width. The layout was also stable at 320×720 and 1280×720. Selecting a suggestion narrowed the results to one song, and Enter dismissed the suggestions.
+- On the Android 14 x86_64 emulator with Lynx 4.0.0, typing with Gboard moved the old toolbar and list down by 120 layout pixels. The final APK checksum matched the installed package. The input, toolbar, and list kept their positions and sizes while five suggestions were visible. Selection stayed dismissed after the native input echoed the title. Reopening suggestions and tapping Gboard's search key also dismissed them.
+- All 3,928 Vitest checks passed on the layout revision. After adding the native echo assertion, an isolated copy with the echo guard removed failed at that assertion. All 268 library checks passed on the final revision, along with both bundle builds, the TypeScript check, and Android `assembleDebug`. Physical devices, iOS, and HarmonyOS were not tested.
+
+<a id="android-library-header"></a>
+
+## 2026-11-22 · Android 曲库标题栏 / Android library header
+
+Lynx 基线为 `2ee38bb48a37b32c10139d6402f3b328d856128d`，候选代码差异 SHA-256 为 `0f548298d896d96783ea8fe9cee28573bf95382cd7d6365b646f082c2f8bfb2c`。旧包在 Android 14 x86_64 模拟器上切换电台与歌手时，标题栏高从 72 变为约 68.2，标题文字和切换条随之上移。文件夹视图在同一回归中也出现约 3.8 的高度差。所有标题栏操作统一使用 44 的触摸尺寸，标题单行显示，标题栏由当前字号和共同按钮尺寸决定高度。
+
+The baseline is Lynx `2ee38bb48a37b32c10139d6402f3b328d856128d`. The candidate code diff SHA-256 is `0f548298d896d96783ea8fe9cee28573bf95382cd7d6365b646f082c2f8bfb2c`. In the old APK on an Android 14 x86_64 emulator, switching from Radio to Artist reduced the header from 72 to about 68.2 layout pixels and moved the title and switcher up. Folders showed the same gap of about 3.8. The header now derives its height from the current single-line title and the shared 44-pixel touch target for its actions.
+
+- 使用 Lynx 4.0.0 Debug APK 和同一个临时后端，核对设备上候选 APK 的 SHA-256。曲库 E2E 场景 5 项通过，测量覆盖全部 18 个视图。旧包同一场景的几何断言在文件夹失败，单独对照也测出歌手的差异。
+- 在原生界面完成两轮各 12 次触摸切换，覆盖电台、九个分类、歌单和返回歌曲。411 宽英文默认字号的标题栏高度统一为 72，320 宽中文最大字号统一为 80。歌手网格、列表、详情进入和返回均通过，检查了两轮的标题栏截图。
+- Linux x86_64、Node 22.17.1、pnpm 11.15.1 上的 `pnpm exec tsc -b`、Lynx/Web 构建和 Android `assembleDebug` 通过。Docker Chromium 在 390 宽的嵌入 Web 产物完成相同的 12 次切换，标题栏和内容位置保持一致。
+- Vitest 全量 3,927 项中，使用 Debug bundle 时仅正式包的测试桥检查失败。重新生成生产 bundle 后，该文件 3 项全部通过。`pnpm run test:release` 的 95 项检查通过。
+- Android 真机及其他原生平台未执行验证。
+
+- Both APKs used Lynx 4.0.0 and the same temporary backend. The candidate APK checksum matched the installed package. All five library E2E tests passed, including geometry across all 18 views. The same scenario failed its Folders geometry assertion with the old APK. Separate baseline measurements captured the Artist gap.
+- Two rounds of 12 native taps covered Radio, all nine categories, a playlist view, and the return to Songs. The header stayed at 72 with default English text at width 411 and at 80 with the largest Chinese text at width 320. Artist grid and list modes and the round trip to artist details passed. Screenshots from both layouts were reviewed.
+- On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm exec tsc -b`, the Lynx and Web builds, and Android `assembleDebug` passed. Docker Chromium completed the same 12 switches in an embedded Web build at width 390 with stable title and content positions.
+- The Vitest run passed 3,926 of 3,927 checks with the debug bundle. The release-bundle guard flagged the test bridge. All three tests in that file passed when rerun against the production bundles. All 95 checks from `pnpm run test:release` passed.
+- Physical Android hardware and other native platforms were not tested.
+
+<a id="issue-590"></a>
+
+## 2026-11-22 · #590 Web 插件切换残影 / Web plugin stays visible after a tab switch
+
+- 报告截图显示切到首页或「更多」后，上方仍显示洛雪。旧宿主给固定定位 iframe 设置 `visibility: hidden`，仍保留布局盒。改用 `display: none`，等重新测得有效矩形后再显示。切换继续复用同一 iframe 文档。[Issue #590](https://github.com/songloft-org/songloft/issues/590) · [WebKit #272727](https://bugs.webkit.org/show_bug.cgi?id=272727)
+- The report shows the upper area still displaying LX Music after switching to Home or More. The old host used `visibility: hidden` on the fixed iframe and kept its layout box. The host now uses `display: none` and shows the same document once placement provides a usable rectangle. [Issue #590](https://github.com/songloft-org/songloft/issues/590) · [WebKit #272727](https://bugs.webkit.org/show_bug.cgi?id=272727)
+- 对照使用 Songloft v2.13.13 Linux amd64 发布包，Lynx 为 `44a89a52b65b790507e62d26376d981a4cae9d02`。候选为 Lynx `197b09687eb4266bf01b6c7af8f991d3f07e0682` 加未提交差异，代码 diff SHA-256 `b9322b919f38f66965012467f868d74b0f9b03b8f04db1fe7fcc29a9f50eada4`。隔离执行宿主回归，旧实现 6 项按预期失败，候选 26 项通过。
+- The baseline was the Songloft v2.13.13 Linux amd64 release with Lynx `44a89a52b65b790507e62d26376d981a4cae9d02`. The candidate used Lynx `197b09687eb4266bf01b6c7af8f991d3f07e0682` with uncommitted changes. Code diff SHA-256 `b9322b919f38f66965012467f868d74b0f9b03b8f04db1fe7fcc29a9f50eada4`. Six regression assertions failed on the old host as expected. All 26 focused tests passed on the candidate.
+- Linux WebKit 18.2 和 Docker Chromium 121 实际登录并切换洛雪、电台导入、首页和设置。发布版和替换宿主脚本的候选各完成 48 次切换，新建的嵌入 Web 产物另完成 20 次。离开后 iframe 从旧实现的 393×772 变为 0×0，中心命中当前页面，截图显示首页和设置。切回洛雪保留原文档、JavaScript 状态和测试滚动位置。Chromium 也打开了 standalone 产物并确认加载的脚本与源码一致。
+- Linux WebKit 18.2 and Docker Chromium 121 exercised sign-in and navigation between LX Music, Radio Import, Home, and Settings. Both browsers completed 48 switches on the release and on the candidate with the updated host script, plus 20 on the rebuilt embedded Web output. The inactive iframe went from 393×772 on the old host to 0×0 on the candidate. Hit testing and screenshots showed the current page. Re-entering LX Music preserved the document, JavaScript state, and test scroll position. Chromium also opened the standalone output and verified the loaded script against the source.
+- Linux x86_64、Node 22.17.1、pnpm 11.15.1 执行 `pnpm exec tsc -b`、`pnpm run build`、`pnpm run build:web`、嵌入打包、`pnpm test`（376 文件、3,927 项）和 `pnpm run test:release`（95 项）均通过。
+- On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm exec tsc -b`, `pnpm run build`, `pnpm run build:web`, embedded packaging, `pnpm test` (3,927 tests in 376 files) and `pnpm run test:release` (95 checks) passed.
+- 本地旧版对照未出现报告中的可见残影。Not run 为报告人的 iPhone 和 iOS Safari 真机。
+- The local baseline showed no visible ghost image. Not run includes the reporter’s iPhone and physical-device iOS Safari.
+
+<a id="plugin-spatial-effects"></a>
+
+## 2026-11-21 · 插件混响和立体声展宽 / Plugin reverb and stereo widening
+
+[songloft-org/songloft-player-lynx#15](https://github.com/songloft-org/songloft-player-lynx/issues/15)。Lynx 基线 `a3d571206efdc9444d6e5ec915073f1fbfad9c5f`、SDK 基线 `02db363597ec64fc358d17fa618b2421bd5c060c` 加本次未提交工作树。共享播放会话支持 `reverb` 和 `stereoWidth` 预设，通过现有 SDK 方法查询、组合应用和清除。Android Media3、iOS Tap、桌面 libmpv 和 Web Audio 使用相同的反射系数和展宽矩阵。HarmonyOS 的公开 PCM 后处理入口仅在 C SDK 提供，现有 ArkTS 播放器尚未接入。
+
+[songloft-org/songloft-player-lynx#15](https://github.com/songloft-org/songloft-player-lynx/issues/15). Verification covers the uncommitted working trees based on Lynx `a3d571206efdc9444d6e5ec915073f1fbfad9c5f` and SDK `02db363597ec64fc358d17fa618b2421bd5c060c`. The shared playback session handles `reverb` and `stereoWidth` presets through the existing query, apply, and clear methods. Android Media3, the iOS tap, desktop libmpv, and Web Audio use the same reflection coefficients and widening matrix. HarmonyOS publishes PCM post-processing through the C SDK only. The current ArkTS player still needs that integration.
+
+Linux x86_64 上完成 TypeScript 检查、Lynx/Web 构建、Web 打包、Android `assembleDebug` 与 `PluginSpatialProcessorTest`、桌面宿主与 libmpv 回执测试、两套 SDK 构建和 Lynx SDK 12 项测试。Vitest 376 文件 / 3924 项通过。Docker Chromium 在普通 HTTP 上验证卷积输出、AudioContext 拒绝、真实音频加载、应用、seek、切歌和清除。Linux libmpv 0.35.1 验证了滤镜解析和实际 PCM 输出，样本长度保持不变。iOS 编译和设备、HarmonyOS HAP、macOS/Windows 客户端及蓝牙试听均未验证。
+
+On Linux x86_64, TypeScript, Lynx/Web builds, Web packaging, Android `assembleDebug` and `PluginSpatialProcessorTest`, desktop host and libmpv reply tests, both SDK builds, and 12 Lynx SDK tests passed. Vitest passed 3,924 tests in 376 files. Docker Chromium verified convolution, denied AudioContext startup, real media load, apply, seek, track change, and clear over plain HTTP. Linux libmpv 0.35.1 verified graph parsing and actual PCM samples without extending the media timeline. iOS compilation and device tests, HarmonyOS HAP, macOS/Windows clients, and Bluetooth listening were not run.
+
+Android 14 API 34 模拟器用隔离调试包调用实际插件宿主分发器和 Media3，验证了查询预设、组合应用、跳转、换曲保留配置、清除后继续播放。首次运行在 Media3 传入共享空缓冲区时抛出异常，新增回归复现后修复，Android 两项 PCM 测试通过。95 项发布检查与后端公共桥 7 项测试也通过。
+
+An isolated Android 14 API 34 debug build exercised the actual plugin dispatcher and Media3. It verified preset discovery, applying both effects, seeking, retaining effects across tracks, clearing, and continued playback. The first run exposed an exception when Media3 passed its shared empty buffer. The regression reproduced it before the fix, and both Android PCM tests now pass. All 95 release checks and seven server bridge checks also passed.
+
+实现差异 SHA-256 / Implementation diff SHA-256: Lynx `de4cfc6575ee0fe71c508b6018f702e088d1329198dc618954b2965b28edc87a`, SDK `64c2c678f66228afd3db2f3c16b19e75be6129399119a95bfb7e0ebfb420add9`。
+
+自审补修 / Review follow-up
+
+- 桌面将宿主 EQ 和插件音效写入放进同一序列，避免宿主操作覆盖尚未确认的滤镜。插件写入超时时重新提交最后确认的滤镜。首次写入和恢复均未获确认时，明确清除仍向原生端重试。两项回归在旧行为下失败，修复后通过。
+- Desktop host EQ edits and plugin effect writes now share one queue so a host edit cannot replace a filter write awaiting confirmation. A timed-out desktop write requeues the last confirmed filter graph. Explicit clear retries the native reset if neither the first write nor its rollback was acknowledged. Both regressions failed before the fixes and passed afterward.
+- FFmpeg 的桌面滤镜对 62 Hz、双声道反相、峰值 0.99 的样本，单用 `room + wide` 输出峰值 0.699，叠加 `bassBoost` 后达 1.545（约 +3.8 dBFS）。当时空间音效的增益预算未计入 EQ。以下补修记录给出了修复后的结果。
+- The desktop FFmpeg graph produced a 0.699 peak with `room + wide`, and 1.545 (about +3.8 dBFS) with `bassBoost` added, using a 62 Hz stereo antiphase signal at 0.99 peak. The spatial gain budget at that point did not include EQ. The follow-up below records the fix.
+
+自审在 Linux x86_64 上通过播放分发与 EQ 的 26 项定向测试、38 项桌面测试、TypeScript 检查及 Lynx / Web 双产物构建。Review passed 26 focused dispatcher and EQ tests, 38 desktop tests, the TypeScript check, and Lynx and Web builds on Linux x86_64. Review implementation diff SHA-256 `a8ae5caf5619c55b217001800283d2c77a103addeb7eb3dc64a0e95252219084`。
+
+增益和 Apple 音频链路补修 / Gain and Apple audio follow-up
+
+- 混响或展宽启用时，依据当前生效的 EQ 估算正增益频段的叠加并预留余量。桌面 62 Hz 原始反例的 PCM 峰值由 1.545 降至 0.276。Linux FFmpeg 和 macOS arm64 包内 FFmpeg 各通过 72 组扫频/脉冲验证，含所有内置 EQ 和两组自定义曲线，峰值均低于 1.0。
+- Reverb or widening now reserves headroom for overlapping positive boosts in the active EQ. The original desktop 62 Hz fixture dropped from a peak of 1.545 to 0.276. Linux FFmpeg and the packaged arm64 macOS FFmpeg each passed 72 sweep and impulse combinations covering all built-in EQ presets and two custom curves, with every peak below 1.0.
+- SSH Mac 的 Xcode 27.1 / Apple 音频框架定位到旧 NBandEQ 写入 interleaved 格式失败且缺少输入回调。改用每个 tap 自己的 NBandEQ、planar 输入和真实渲染回调。实际 AVAudioMix 输出的 1 kHz 峰值从 0.200 升至 0.399（+6 dB），清除组合效果后恢复 0.399。持久回归见 [Apple PCM 测试指南](../guides/testing.md#插件音效的-apple-pcm-验证)。Xcode 生成了 iOS 15 目标的 arm64 音效对象。
+- Xcode 27.1 and Apple audio frameworks over SSH exposed failed interleaved format setup and a missing NBandEQ input callback. Each tap now owns a planar NBandEQ and supplies its input through a render callback. Actual AVAudioMix output measured a 1 kHz peak of 0.200 flat, 0.399 with +6 dB EQ, and 0.399 after clearing the combined plugin profile. The [Apple PCM regression](../en/guides/testing.md#apple-pcm-verification-for-plugin-effects) is repeatable on macOS. Xcode emitted an arm64 effects object for the iOS 15 deployment target.
+- Mac 上校验了桌面 SDK 0.0.31 归档摘要，使用 libmpv 0.41.0 确认异步滤镜回执并渲染 48,000 帧双声道 PCM。桌面 Node 回归和原生回执契约也在 Mac 通过。iOS 完整 App 构建及设备、Mac 图形客户端、蓝牙听音待验收。本轮远程只测 Mac。HarmonyOS 保留为[待办](bugs.md#harmony-plugin-audio-effects)。
+- The Mac verified the desktop SDK 0.0.31 archive digest and used libmpv 0.41.0 to confirm the asynchronous filter reply and render 48,000 stereo frames. Desktop Node regressions and native reply checks also passed on Mac. The full iOS app build and devices, the Mac graphical client, and Bluetooth listening remain pending. Remote testing was limited to Mac. HarmonyOS remains in the [backlog](bugs.md#harmony-plugin-audio-effects).
+
+本次共享 JS 检查 / Shared JS checks for this follow-up: `pnpm exec tsc -b`, `pnpm run build`, Web packaging, and 3,926 Vitest tests in 376 files. The final native source checks passed 343 focused tests and 95 release checks. Xcode also listed both app and widget targets. Implementation diff SHA-256 `00176b2e5e1108f3d3fef23aad3ddaa78291ed7acb710ed4802b75ecb0ae3457`.
+
+<a id="firefox-plugin-layout"></a>
+
+## 2026-11-21 · Firefox 智能音箱布局 / MIoT layout in Firefox
+
+Firefox 的 Lynx 兼容逻辑在元素连接时读取布局模式。运行时的 Blob 样式链接与插件样式都可能在此之后就绪，工具栏与列表容器因此保留线性布局。兼容模式现在会在两种样式就绪时刷新布局属性，并在视图释放时清理观察器和监听器。已发布的智能音箱插件包可直接使用更新后的运行时。[songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
+
+Firefox's Lynx compatibility code reads the layout mode as elements connect. The runtime Blob stylesheet and plugin styles can arrive later, leaving the toolbar and song list containers in the initial linear layout. The compatibility path now refreshes layout attributes when either stylesheet arrives and cleans up the observer and listener on disposal. The published MIoT plugin works with the updated runtime. [songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
+
+验证对象为 Lynx 基线 `b8a05797461a603e9b4799c101f6ad268989ef81` 加工作树，运行时补丁与锁文件 diff SHA-256 为 `87dbf3505d56951a02f67e637db13a32ed636e798cf933c9cd963f1e06dc977b`。Linux x86_64，Node 22.17.1，pnpm 11.15.1，Songloft v2.13.12 Docker（`8c014b3`），正式智能音箱 v2026.11.20.1，夹具曲库 268 首。旧 Firefox 列表高 6644 像素，滚轮后停留在 100 首。Firefox ESR 153.6.0 的独立插件页和内嵌标签页均验证了 696 像素的桌面列表、滚动续页、键盘搜索第 268 首及打开设置页。原生设备与真实音箱发声待验收。
+
+Verification used the working tree at Lynx `b8a05797461a603e9b4799c101f6ad268989ef81`. The runtime and lockfile diff SHA-256 was `87dbf3505d56951a02f67e637db13a32ed636e798cf933c9cd963f1e06dc977b`. Linux x86_64, Node 22.17.1, pnpm 11.15.1, Songloft v2.13.12 Docker (`8c014b3`), published MIoT v2026.11.20.1, and 268 fixture tracks. The old Firefox list was 6,644 px high and stayed at 100 tracks after a wheel gesture. Firefox ESR 153.6.0 verified the 696 px desktop list, scroll pagination, keyboard search for track 268, and the settings page in both the direct plugin page and the embedded tab. Native devices and physical speaker playback remain untested.
+
+最终嵌入产物的 Firefox 标签页验证包含切回首页后再进入插件。Docker Chromium 121 通过独立插件页的同一套操作。两种浏览器均实际请求 `offset=100` 和 `offset=200`。冻结依赖安装、Lynx 和 Web 双包构建、独立与嵌入 Web 资源打包、`pnpm exec tsc -b`、`pnpm test` 的 3923 项测试与 `pnpm run test:release` 的 95 项发布检查通过。
+
+Firefox on the final embedded build also passed switching to Home and back to the plugin. Docker Chromium 121 passed the same interactions on the direct plugin page. Both browsers requested `offset=100` and `offset=200`. Frozen dependency installation, both Lynx and Web bundles, standalone and embedded Web asset packaging, `pnpm exec tsc -b`, all 3,923 tests in `pnpm test`, and all 95 checks in `pnpm run test:release` passed.
+
 <a id="scan-metadata-overrides"></a>
 
 ## 2026-11-21 · 重置手动元数据 / Reset manual metadata

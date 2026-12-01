@@ -1,5 +1,63 @@
 # 工作交接（2026-10-14）
 
+## 2026-11-30 · 曲库自定义视图拖动越界
+
+歌单、歌曲和分类各自限制拖动行的位置与绘制范围。官方 Android dev APK 复现了第三次上拖覆盖歌单，Android 14 模拟器换入候选 bundle 后通过同一序列。Docker Chrome 也验证了双向拖动、滚动后排序及保存。[验证记录](progress.md#library-editor-sort-boundaries)
+
+## 2026-11-30 · #601 Web 启动白屏
+
+缺少可构造样式表的浏览器改用普通样式节点。首屏等待超过 8 秒可查看阶段码并复制诊断。局域网 HTTP 的浏览器验收已运行，报告人的 iPhone 待复测。[验证记录](progress.md#issue-601-web-startup)
+
+修复了旧 WebKit 解析后台运行时分块时的语法错误，并为 bundle 请求、解码和 Worker 异常增加诊断。Linux WebKit 15.4 已在 HTTPS 下复现白屏并验证修复后进入登录页。iPhone 真机和 iOS 17 的个案待复测。[跟进验证](progress.md#issue-601-web-worker-startup)
+
+## 2026-11-30 · #599 插件页迷你播放栏菜单
+
+「更多」菜单和遮罩已移到播放栏外侧。Docker Chrome 实测三个菜单入口和遮罩，关闭后插件页面继续接收点击。桌面原生客户端待验收。[验证记录](progress.md#issue-599-mini-menu)
+
+## 2026-11-27 · #599 插件复用宿主播放器
+
+插件可声明宿主播放栏，活动页可调用宿主全屏播放器和队列。Docker Chrome 已验证宽窄布局、队列和返回原插件。原生设备待验收。[验证记录](progress.md#issue-599)
+
+## 2026-11-25 · #595 歌单与歌曲定位
+
+首页可打开播放来源歌单，歌单详情可清除搜索、自动续页并定位当前歌曲。内嵌 Web 和 Android 14 模拟器均实测从首页打开隐藏歌单并定位第 65 首。Web 还验证了搜索和重复定位。[验证记录](progress.md#issue-595)
+
+## 2026-11-25 · #593 快退和快进 10 秒
+
+全屏播放器及空间充足的迷你播放栏支持快退和快进 10 秒。Docker Chrome 实测按钮位置、音频跳转和缩窗。原生设备待验收。[验证记录](progress.md#issue-593)
+
+## 2026-11-24 · #591 收藏长轮询反复中断
+
+收藏变更订阅在停止或会话切换时立即取消在途 HTTP 请求，同一 watcher 启动保持单飞，并固定当前会话的服务器地址。[验证记录](issue-591.md)
+
+11 月 25 日复查了仍然存在的语音页卡顿。实验确认 Web 性能追踪累积的 mark 会拖慢插件 worker。隔离对照中关闭追踪恢复了卡片切换，报告人的 Edge 环境待复验。[复查记录](issue-591.md#web-user-timing)
+
+共享 Lynx npm 依赖升级后，重建的内嵌 Web 已在 Docker Chrome 验证输入登录和智能音箱语音页长时交互。[升级验证](issue-591.md#lynx-upgrade)
+
+## 2026-11-23 · 鸿蒙智能音箱热更新白屏
+
+v0.1.6 HAP 可热更新到 v2.13.13 JS，但旧壳缺少智能音箱使用的原生组件。已受影响的用户可直接安装 v2.13.13 完整 HAP。新的签名清单将要求鸿蒙壳至少为 2.13.13。发布清单和壳校验已核对，报告人的设备待复验。[验证记录](progress.md#harmony-shell-plugin-frame)
+
+## 2026-11-23 · 曲库搜索补全
+
+歌曲名候选浮在搜索框下方，点选候选或确认搜索时收起。Android 14 模拟器和窄屏 Web 已验证工具栏和歌曲列表保持原位。[验证记录](progress.md#library-search-suggestions)
+
+## 2026-11-22 · Android 曲库标题栏
+
+歌曲、九个分类及歌单共用标题栏操作尺寸。Android 14 模拟器验证全部 18 个视图，普通字号与 320 宽的中文最大字号均完成触摸切换。报告人的手机待复验。[验证记录](progress.md#android-library-header)
+
+## 2026-11-22 · #590 Web 切换插件后残影
+
+离开 WebView 插件后，iframe 退出渲染并保留插件文档。iPhone 原机待复验。[验证记录](progress.md#issue-590)
+
+## 2026-11-21 · 插件混响和立体声展宽
+
+混响和展宽现已为生效的 EQ 预留输出余量。SSH Mac 通过了 libmpv PCM 和 Apple 音频链路验证。iOS 完整 App 与设备、Windows 客户端及蓝牙仍待验收。HarmonyOS 记入开放待办。 [验证记录](progress.md#plugin-spatial-effects)
+
+## 2026-11-21 · Firefox 智能音箱布局
+
+Web 运行时在样式就绪后刷新兼容布局。Firefox 中智能音箱工具栏恢复横排，歌曲滚动可触发续页。修复待随包含新版 Lynx Web 运行时的 Songloft 构建发布。[验证记录](progress.md#firefox-plugin-layout)
+
 ## 2026-11-21 · 重置手动元数据
 
 「重新导入」提供默认关闭的重置选项。它把文件中的元数据重新应用到本次扫描范围，普通扫描保留手动编辑。[变更记录](progress.md#scan-metadata-overrides)

@@ -3,10 +3,9 @@
  *
  * Several fixes, all applied the same way — a literal string replacement on the
  * minified bundle — because a unified diff over a single-line 100 KB file would
- * embed two whole lines in the patch. The non-minified twin of each fix lives
- * in `patches/@lynx-js__web-core@0.23.1.patch` (applied by pnpm), which covers
- * the dev-middleware path; this script covers what serve.mjs and
- * copy-bundle-web.mjs actually ship.
+ * embed two whole lines in the patch. Fixes shared with the dev middleware also
+ * live in `patches/@lynx-js__web-core@0.26.9.patch`. This script covers the
+ * production assets used by serve.mjs and copy-bundle-web.mjs.
  *
  * 1. `client.js` — `nativeModulesMap` is a plain class field on LynxViewElement
  *    (no initializer), overwriting any value set on the element before the
@@ -32,6 +31,10 @@
  * Input/textarea event enables may also arrive before custom-element upgrade.
  * Queue and replay those enables when the definition is ready, accounting for
  * handlers removed before upgrade. Otherwise real keystrokes never reach Lynx.
+ *
+ * 5. `web-core-main-chunk.js` — refresh compatibility layout attributes when
+ *    the runtime stylesheet loads or the app installs a stylesheet. Firefox
+ *    can connect elements before either stylesheet is ready.
  *
  * Invoked by the `postinstall` script in package.json. Idempotent: each
  * replacement is skipped when its output marker is already present.
@@ -62,16 +65,162 @@ if (!existsSync(join(webCoreDir, 'dist', 'client_prod'))) {
   process.exit(0)
 }
 
+// Match the feature check used by web-elements to enable its layout fallback.
+const WATCH_LAYOUT_STYLES = `
+function watchSongloftLayoutStyles(root, stylesheet) {
+  if (CSS.supports('content-visibility: auto') &&
+      CSS.supports('transition-behavior: allow-discrete') &&
+      CSS.supports('-webkit-box-reflect: above')) return;
+
+  const layoutProperties = [
+    ['lynx-computed-display', '--lynx-display'],
+    ['lynx-linear-orientation', '--lynx-linear-orientation'],
+  ];
+  function refresh() {
+    const changes = [];
+    for (const element of root.querySelectorAll('[lynx-computed-display], [lynx-linear-orientation]')) {
+      const style = getComputedStyle(element);
+      for (const [attribute, property] of layoutProperties) {
+        const previous = element.getAttribute(attribute);
+        if (previous === null) continue;
+        const value = style.getPropertyValue(property).trim();
+        if (value !== previous) changes.push([element, attribute, value]);
+      }
+    }
+    for (const [element, attribute, value] of changes) element.setAttribute(attribute, value);
+  }
+
+  const observer = new MutationObserver(records => {
+    if (records.some(({ addedNodes }) =>
+      Array.from(addedNodes).some(node => node.nodeName === 'STYLE'))) refresh();
+  });
+  observer.observe(root, { childList: true });
+  stylesheet?.addEventListener('load', refresh, { once: true });
+  return () => {
+    observer.disconnect();
+    stylesheet?.removeEventListener('load', refresh);
+  };
+}
+`
+
+const WEB_CORE_JS = join('dist', 'client_prod', 'static', 'js')
+const START_OBSERVED_WORKER = `function startObservedSongloftWorker(url, options, role) {
+  function report(code, url, status) {
+    window.dispatchEvent(new CustomEvent('songloft-web-startup', {
+      detail: { code, url, status },
+    }));
+  }
+  let worker;
+  try {
+    worker = new Worker(url, options);
+  } catch (error) {
+    report(role + '-error');
+    throw error;
+  }
+  report(role + '-created');
+  worker.addEventListener('error', () => report(role + '-error'));
+  worker.addEventListener('messageerror', () => report(role + '-message-error'));
+  worker.addEventListener('message', ({ data }) => {
+    if (!data) return;
+    if (data.songloftStartup) {
+      report(data.songloftStartup === 'unhandled-rejection'
+        ? role + '-unhandled-rejection' : data.songloftStartup, data.url, data.status);
+    } else if (role === 'bundle-worker') {
+      if (data.type === 'ready') report('bundle-worker-ready');
+      if (data.type === 'done') report('bundle-decoded', data.url);
+    }
+  });
+  return worker;
+}`
+
+// Worker rejections do not propagate to the document's unhandledrejection handler.
+const OBSERVE_WORKER_REJECTIONS = `
+self.addEventListener('unhandledrejection', () => {
+  self.postMessage({ songloftStartup: 'unhandled-rejection' });
+});
+`
+
+// Safari added class static initialization blocks in 16.4. The background
+// runtime uses them for simple assignments that can be expressed as fields.
+const LYNX_CORE_STATIC_FIELDS = [
+  ['count', '0'],
+  ['nodePool', '{}'],
+  ['__registerSharedDataCounter', '0'],
+  ['EXECUTE_LOADED_SCRIPT', '"executeLoadedScript"'],
+  ['kDefaultSourceMapURL', '"default"'],
+  ['kGetSourceMapReleaseErrorName', 'Ee'],
+  ['_$factoryCache', '{}'],
+  ['_$loadScriptCache', '{}'],
+]
+
 /** A single minified-bundle replacement. `marker` is the patched form. */
 const REPLACEMENTS = [
+  ...LYNX_CORE_STATIC_FIELDS.map(([name, value]) => ({
+    file: join(WEB_CORE_JS, 'async', 'lynx-core-chunk.js'),
+    marker: `static ${name}=${value};`,
+    oldText: `static{this.${name}=${value}}`,
+    newText: `static ${name}=${value};`,
+  })),
+  {
+    file: join(WEB_CORE_JS, 'client.js'),
+    marker: 'startObservedSongloftWorker',
+    oldText: 'new Worker(new URL(r.p+r.u("d"),r.b),Object.assign({},{type:"module"},{type:"module"}))',
+    newText: `(${START_OBSERVED_WORKER})(new URL(r.p+r.u("d"),r.b), { type: 'module' }, 'bundle-worker')`,
+  },
+  {
+    file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
+    marker: 'startObservedSongloftWorker',
+    oldText: 'new Worker(new URL(n.p+n.u("t"),n.b),Object.assign({},{type:"module",name:"lynx-bg"},{type:"module"}))',
+    newText: `(${START_OBSERVED_WORKER})(new URL(n.p+n.u("t"),n.b), { type: 'module', name: 'lynx-bg' }, 'background-worker')`,
+  },
+  {
+    file: join(WEB_CORE_JS, 'async', 'web-core-template-loader-thread.js'),
+    marker: 'songloftStartup',
+    oldText: 'var b=u("C");await b;',
+    newText: `${OBSERVE_WORKER_REJECTIONS}var b=u("C");await b;`,
+  },
+  {
+    file: join(WEB_CORE_JS, 'async', 'web-core-template-loader-thread.js'),
+    marker: "songloftStartup: 'bundle-fetch-start'",
+    oldText: 'transformREM:d}=t;try{let t=await fetch(s,{headers:{Accept:"application/octet-stream, application/json"}});if(!t.body||200!==t.status)throw Error(`Failed to fetch template: ${t.statusText}`);',
+    newText: `transformREM:d}=t;
+      let responseStatus, decoding = false;
+      postMessage({ songloftStartup: 'bundle-fetch-start', url: e });
+      try {
+        let t = await fetch(s, { headers: { Accept: "application/octet-stream, application/json" } });
+        responseStatus = t.status;
+        if (!t.body || responseStatus !== 200) throw Error(\`Failed to fetch template: \${t.statusText}\`);
+        decoding = true;
+        postMessage({ songloftStartup: 'bundle-fetch-ok', url: e, status: responseStatus });`,
+  },
+  {
+    file: join(WEB_CORE_JS, 'async', 'web-core-template-loader-thread.js'),
+    marker: "'bundle-decode-error'",
+    oldText: 'catch(t){postMessage({type:"error",url:e,error:t.message})}',
+    newText: `catch(t) {
+        postMessage({
+          songloftStartup: decoding ? 'bundle-decode-error' : 'bundle-fetch-error',
+          url: e,
+          status: responseStatus,
+        });
+        postMessage({type:"error",url:e,error:t.message});
+      }`,
+  },
+  {
+    file: join(WEB_CORE_JS, 'async', 'web-core-worker-chunk.js'),
+    marker: "'background-worker-ready'",
+    oldText: 'i("Tw");',
+    newText: `${OBSERVE_WORKER_REJECTIONS}i("Tw");
+self.postMessage({ songloftStartup: 'background-worker-ready' });`,
+  },
   {
     // Input/textarea event bindings can arrive before their custom element is
     // upgraded. The optional call silently lost those enables. Replay queued
     // counts after upgrade, accounting for handlers removed in the meantime.
     file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
     marker: '__songloftPendingEvents',
-    oldText: 'enableElementEvent(e,n){let t=e.deref();t&&t.enableEvent?.(i.im[n]??n)}disableElementEvent(e,n){let t=e.deref();t&&t.disableEvent?.(i.im[n]??n)}',
-    newText: 'enableElementEvent(e,n){let t=e.deref();if(!t)return;let r=i.im[n]??n;if(typeof t.enableEvent==="function"){t.enableEvent(r);return}if(!t.localName?.includes("-"))return;let l=t.__songloftPendingEvents??=new Map;l.set(r,(l.get(r)??0)+1);customElements.whenDefined(t.localName).then(()=>{let t=e.deref(),n=l.get(r)??0;l.delete(r);if(t)for(let e=0;e<n;e++)t.enableEvent?.(r)})}disableElementEvent(e,n){let t=e.deref();if(!t)return;let r=i.im[n]??n,l=t.__songloftPendingEvents,a=l?.get(r)??0;if(a>0){a===1?l.delete(r):l.set(r,a-1)}else t.disableEvent?.(r)}',
+    oldText: 'enableElementEvent(e,t){this.#ec(e,t,"enableEvent")}disableElementEvent(e,t){this.#ec(e,t,"disableEvent")}#ec(e,t,n){let r=e.deref();if(!r)return;let l=i.im[t]??t;if(r[n])return void r[n](l);let o=r.ownerDocument.defaultView?.customElements;o&&r.localName.includes("-")&&o.whenDefined(r.localName).then(()=>{let t=e.deref();t&&(o.upgrade(t),t[n]?.(l))})}',
+    newText: 'enableElementEvent(e,t){let r=e.deref();if(!r)return;let l=i.im[t]??t;if(typeof r.enableEvent==="function"){r.enableEvent(l);return}let o=r.ownerDocument.defaultView?.customElements;if(!o||!r.localName.includes("-"))return;let a=r.__songloftPendingEvents??=new Map;a.set(l,(a.get(l)??0)+1);o.whenDefined(r.localName).then(()=>{let t=e.deref(),n=a.get(l)??0;a.delete(l);if(!t||!n)return;o.upgrade(t);for(let e=0;e<n;e++)t.enableEvent?.(l)})}disableElementEvent(e,t){let r=e.deref();if(!r)return;let l=i.im[t]??t,o=r.__songloftPendingEvents,a=o?.get(l)??0;if(a>0){a===1?o.delete(l):o.set(l,a-1)}else r.disableEvent?.(l)}',
   },
   {
     // Fix 1, on client.js (wasm-bindgen glue):
@@ -82,20 +231,30 @@ const REPLACEMENTS = [
     newText: '#nm;get nativeModulesMap(){return this.#nm}set nativeModulesMap(e){this.#nm=e};',
   },
   {
-    // Fix 2a, on web-core-main-chunk.js: runWorklet — guard currentTarget (minified `o`).
-    // Unminified twin: WASMJSBinding.js runWorklet `if (!resolvedTarget || !currentTarget)`.
-    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
-    marker: 'A=a??o;A&&o&&(',
-    oldText: 'A=a??o;A&&(',
-    newText: 'A=a??o;A&&o&&(',
+    // Songloft registers a blur-view subclass for the moving tab lens.
+    file: join('dist', 'client_prod', 'static', 'js', 'client.js'),
+    marker: '"refresh-header":"x-refresh-header","scroll-coordinator"',
+    oldText: '"refresh-header":"x-refresh-header","blur-view":"x-blur-view","scroll-coordinator"',
+    newText: '"refresh-header":"x-refresh-header","scroll-coordinator"',
   },
   {
-    // Fix 2b, on web-core-main-chunk.js: publishEvent — guard currentTarget (minified `A`).
-    // Unminified twin: WASMJSBinding.js publishEvent `if (!resolvedTarget || !currentTarget)`.
+    // Keep a stale handler's currentTarget from crossing the WASM boundary.
     file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
-    marker: 's=o??A;s&&A&&(',
-    oldText: 's=o??A;s&&(',
-    newText: 's=o??A;s&&A&&(',
+    marker: 's=o??a;s&&a&&(',
+    oldText: 's=o??a;s&&(',
+    newText: 's=o??a;s&&a&&(',
+  },
+  {
+    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
+    marker: 's=o??a;if(!s||!a)return;',
+    oldText: 's=o??a;if(!s)return;',
+    newText: 's=o??a;if(!s||!a)return;',
+  },
+  {
+    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
+    marker: 'A=a??s;A&&s&&(',
+    oldText: 'A=a??s;A&&(',
+    newText: 'A=a??s;A&&s&&(',
   },
   {
     // Fix 3a, on web-core-main-chunk.js: x-input placeholder colour.
@@ -134,6 +293,24 @@ const REPLACEMENTS = [
     marker: 'l=("scroll-left"===i||"initial-scroll-offset"===i)&&(""===o||"true"===o||"horizontal"===n||"both"===n)',
     oldText: 'l=("scroll-left"===i||"initial-scroll-offset"===i)&&(""===o||"true"===o||"vertical"===n||"both"===n)',
     newText: 'l=("scroll-left"===i||"initial-scroll-offset"===i)&&(""===o||"true"===o||"horizontal"===n||"both"===n)',
+  },
+  {
+    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
+    marker: 'function watchSongloftLayoutStyles(',
+    oldText: 'B.blocking="render";let k=',
+    newText: `B.blocking="render";${WATCH_LAYOUT_STYLES}let k=`,
+  },
+  {
+    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
+    marker: 'this.stopWatchingSongloftLayoutStyles=watchSongloftLayoutStyles',
+    oldText: ',d||this.rootDom.append(B.cloneNode(!1)),this.#er',
+    newText: ';const stylesheet=d?void 0:B.cloneNode(!1);this.stopWatchingSongloftLayoutStyles=watchSongloftLayoutStyles(this.rootDom,stylesheet),stylesheet&&this.rootDom.append(stylesheet),this.#er',
+  },
+  {
+    file: join('dist', 'client_prod', 'static', 'js', 'async', 'web-core-main-chunk.js'),
+    marker: 'this.stopWatchingSongloftLayoutStyles?.(),',
+    oldText: 'this.boundingClientRectService.dispose(),this.intersectionObserverService.dispose(),await this.backgroundThread',
+    newText: 'this.stopWatchingSongloftLayoutStyles?.(),this.boundingClientRectService.dispose(),this.intersectionObserverService.dispose(),await this.backgroundThread',
   },
 ]
 

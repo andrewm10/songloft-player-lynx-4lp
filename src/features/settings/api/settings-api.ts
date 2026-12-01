@@ -115,7 +115,9 @@ export class SettingsApi {
     } = {},
   ): Promise<TabConfig> {
     const body = {
+      show_home: config.showHome,
       show_library: config.showLibrary,
+      ...(config.navigationOrder && { navigation_order: config.navigationOrder }),
       plugin_tabs: config.pluginTabs.map(t => ({
         plugin_id: t.pluginId,
         entry_path: t.entryPath,

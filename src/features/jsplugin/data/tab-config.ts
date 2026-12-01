@@ -19,8 +19,10 @@ export interface PluginTabEntry {
 }
 
 export interface TabConfig {
+  showHome: boolean
   showLibrary: boolean
   pluginTabs: PluginTabEntry[]
+  navigationOrder?: string[]
 }
 
 export function parseTabConfig(data: unknown): TabConfig {
@@ -34,20 +36,27 @@ export function parseTabConfig(data: unknown): TabConfig {
       }))
     : []
   return {
+    showHome: obj.show_home !== false,
     showLibrary: obj.show_library !== false,
     pluginTabs,
+    ...(Array.isArray(obj.navigation_order) && {
+      navigationOrder: obj.navigation_order.filter((key): key is string => typeof key === 'string'),
+    }),
   }
 }
 
 export interface ShellPluginTabEntry extends PluginTabEntry {
+  renderEngine?: JSPlugin['renderEngine']
   /** SVG markup, or null after a failed load. Undefined while loading. */
   svgMarkup?: string | null
 }
 
 /** The shell's live tab configuration with resolved plugin icons. */
 export interface ShellNavTabs {
+  showHome: boolean
   showLibrary: boolean
   pluginTabs: ShellPluginTabEntry[]
+  navigationOrder?: string[]
 }
 
 function shellNavServer(): string {
@@ -72,7 +81,9 @@ async function readSavedShellNavTabs(key: string): Promise<ShellNavTabs | null> 
     if (typeof saved?.showLibrary === 'boolean' && Array.isArray(saved.pluginTabs)
       && saved.pluginTabs.every(tab => tab && Number.isFinite(tab.pluginId)
         && typeof tab.entryPath === 'string' && tab.entryPath.length > 0
-        && typeof tab.name === 'string' && (tab.icon === undefined || typeof tab.icon === 'string'))) {
+        && typeof tab.name === 'string' && (tab.icon === undefined || typeof tab.icon === 'string'))
+      && (saved.navigationOrder === undefined || (Array.isArray(saved.navigationOrder)
+        && saved.navigationOrder.every((key) => typeof key === 'string')))) {
       return saved
     }
   } catch { /* A missing or unreadable snapshot falls back to the server. */ }
@@ -142,7 +153,12 @@ export function useShellNavTabs() {
           return tab
         })
         // Seed icons before publishing the layout so both render in the first frame.
-        client.setQueryData(queryKey, { showLibrary: saved.showLibrary, pluginTabs }, { updatedAt: 0 })
+        client.setQueryData(queryKey, {
+          showHome: saved.showHome !== false,
+          showLibrary: saved.showLibrary,
+          pluginTabs,
+          ...(saved.navigationOrder && { navigationOrder: saved.navigationOrder }),
+        }, { updatedAt: 0 })
       }
       return null
     },
@@ -152,7 +168,7 @@ export function useShellNavTabs() {
   const live = useQuery({
     queryKey,
     enabled: !isRestoring,
-    queryFn: async ({ signal }): Promise<TabConfig> => {
+    queryFn: async ({ signal }): Promise<TabConfig & { pluginTabs: ShellPluginTabEntry[] }> => {
       const assertCurrent = guardRequest(signal)
       const [config, pluginRes] = await Promise.all([
         getSettingsApi().getTabConfig({ assertCurrent }),
@@ -161,11 +177,15 @@ export function useShellNavTabs() {
       assertCurrent()
       const pluginMap = new Map(pluginRes.plugins.map((p) => [p.entryPath, p]))
       return {
-        showLibrary: config.showLibrary,
-        pluginTabs: filterActivePluginTabs(config.pluginTabs, pluginRes.plugins).map((tab) => ({
-          ...tab,
-          icon: tab.icon || pluginMap.get(tab.entryPath)?.icon || undefined,
-        })),
+        ...config,
+        pluginTabs: filterActivePluginTabs(config.pluginTabs, pluginRes.plugins).map((tab) => {
+          const plugin = pluginMap.get(tab.entryPath)
+          return {
+            ...tab,
+            icon: tab.icon || plugin?.icon || undefined,
+            ...(plugin?.renderEngine && { renderEngine: plugin.renderEngine }),
+          }
+        }),
       }
     },
     staleTime: 60_000,
@@ -190,7 +210,7 @@ export function useShellNavTabs() {
   })
 
   const data = useMemo<ShellNavTabs | undefined>(() => layout && ({
-    showLibrary: layout.showLibrary,
+    ...layout,
     pluginTabs: layout.pluginTabs.map((tab, index) => {
       const svgMarkup = iconMarkup[index]
       return svgMarkup === undefined ? tab : { ...tab, svgMarkup }
@@ -206,5 +226,7 @@ export function useShellNavTabs() {
     }
   }, [storageKey, snapshot, isRestoring])
 
-  return { data, isRestoring }
+  // Confirm a cached launch destination against the current server and plugin status.
+  const isResolvingStart = live.isFetching
+  return { data, isRestoring, isResolvingStart }
 }

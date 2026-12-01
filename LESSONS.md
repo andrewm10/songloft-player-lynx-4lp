@@ -1,5 +1,75 @@
 # Lynx 客户端开发经验
 
+### 分组排序要检查拖动中的跨组覆盖
+
+- Android dev `5fde538f` 连续把歌单末项、电台和歌曲末项拖到各组顶部时，被拖的歌曲行盖住了歌单。只看松手后的数据会漏掉这一帧。仅设置 `boundaryId` 时，Android 仍出现过拖动行盖住编辑器工具栏。
+- 给各组的行容器指定独立边界，并在该容器内建立层叠上下文和裁剪。验证时检查拖动中的行位置、邻组画面和保存后顺序。Seen 1×（2026-11-30）。[验证记录](docs/project/progress.md#library-editor-sort-boundaries)
+
+### 启动探测要覆盖已安装的 Android HTTP 桥
+
+- Lynx 基线 `02cd2c9d` 在插件排第一时发送 `HEAD`。现有 Android HTTP 桥为该方法创建空请求体，OkHttp 4.9.0 在构建请求时就拒绝，启动因此误判插件不可用。用同版 OkHttp 在 JVM 复现了拒绝，新回归在旧实现下也失败。[songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
+- Android 原生启动探测使用已有的 `GET` 路径，Lynx bundle 请求带 `Range: bytes=0-0`。Android 14 模拟器上的 Lynx 4.0 调试宿主换入本次 JS 后，正式 MIoT `2026.11.30.1` 返回 206 和 1 字节，冷启动进入智能音箱。临时移除 bundle 时，服务端返回 HTML，客户端回退到首页，恢复文件后再次冷启动可进入 MIoT。Seen 1×（2026-11-30）。
+
+### Web 启动样式按浏览器能力注入
+
+- 对 v2.13.13 禁用 constructable stylesheet API 后，Lynx 在加载首屏前抛出 `CSSStyleSheet is not constructable`。Safari 自 16.4 起提供这项能力。使用普通 `<style>` 注入滚动修正规则，在相同浏览器夹具中恢复登录页。[WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+- 启动诊断放在 HTML 宿主页，独立于 Lynx 模块和 IndexedDB。用入口 404、无效 WASM 和延迟 Worker 验证阶段，再验证迟到的首屏可关闭提示。Seen 1× (2026-11-30)。[songloft-org/songloft#601 验证](docs/project/progress.md#issue-601-web-startup)
+
+### 用旧引擎验证独立 Worker 分块
+
+- Linux WebKit 15.4 在 HTTPS 下复现了 #601 跟进报告。主线程已就绪，bundle 返回 200 并解码完成，但独立的 `lynx-core-chunk.js` 含 class 静态初始化块，后台 Worker 解析失败。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
+- 同时核对构建产物中的应用 bundle 和运行时分块。将这 8 处单一赋值改为静态字段，Linux WebKit 15.4 的独立部署恢复登录页。诊断复用真实 Worker 请求，分别记录请求、解码与 Worker 错误。Seen 1× (2026-11-30)。[WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+
+### 路由返回策略只依赖纯导航数据
+
+- 导航混排提交 `d9ee2548` 让 `destinations.ts` 导入插件配置查询模块。歌单详情经路由返回策略读取导航项，Vitest 的异步 mock 导入因此卡住。单跑歌单详情文件超过 30 秒仍未开始测试。[songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
+- 把排序函数放在无运行时导入的导航模块，目的地只通过类型引用接收插件配置。改动后歌单详情、导航目的地与导航设置共 65 项测试通过。Seen 1×（2026-11-30）。
+
+### 用真实鼠标验证播放栏弹层的命中
+
+- 插件页上的「更多」菜单在 Docker Chrome 可见，鼠标按下也命中菜单行，但松开与点击未送达，调用 DOM `.click()` 则能执行菜单动作。将面板和遮罩挂在裁剪播放栏的同层，触发按钮仍在栏内拦截冒泡。回归应实际点击菜单行与插件区域上的遮罩，并验证关闭后 iframe 保留文档和交互状态。Seen 1×（2026-11-30）。[songloft-org/songloft#599 验证记录](docs/project/progress.md#issue-599-mini-menu)
+
+### 打开全屏播放器时记录插件入口
+
+- #599 的返回用例用插件 Tab 作为打开来源，并把 Shell 的最近页面设为首页。基线解析器返回首页。全屏导航现在随路由状态保存插件标识和 Tab 或管理页参数，返回时走类型化插件路由。Docker Chrome 121 在宽窄布局点击关闭后都回到原 Tab，保留了同一个 iframe 文档。Seen 1×（2026-11-27）。[songloft-org/songloft#599 验证记录](docs/project/progress.md#issue-599)
+
+### Web 长时交互卡顿要采样插件 Worker 的计时条目
+
+- 原版音箱语音页在每秒一帧状态的测试里持续积累 User Timing mark，CPU 热点落在 `clearMarks()`。分别清除 mark 和 measure 复验其影响，并用相同帧序列比较临时关闭追踪后的 CPU 和实际点击延迟。Seen 1×（2026-11-25）。[songloft-org/songloft#591 验证记录](docs/project/issue-591.md#web-user-timing)
+- 升级 Web Core 时同时迁移源码和生产包补丁。用新编译的内嵌页面打开旧版已发布插件，实际验证插件桥、输入和 worker 计时缓冲。0.26.9 新增的标签别名还需核对是否绕过本地元素子类。[升级验证](docs/project/issue-591.md#lynx-upgrade)
+- Lynx 4.2.0 的 iOS Podspec 从官方 Lynx Specs 源解析，开发和发布分别校验锁文件。Lynxtron Builder 0.0.31 内置已打补丁的打包工具，升级时核对实际 npm 发布包里的补丁和下载 API，再移除本地重复补丁。Seen 1×（2026-11-25）。[升级验证](docs/project/issue-591.md#lynx-upgrade)
+
+### 更换客户端实现时核对播放定位入口
+
+- Flutter 在首页和歌单详情消费播放上下文。Songloft v2.13.13 使用的 Lynx Web 及 Lynx Android 缺少这两个入口，导致用户需要重新翻找歌单或歌曲。[songloft-org/songloft#595](https://github.com/songloft-org/songloft/issues/595)
+- 从播放来源取得歌单 ID，在对应详情页按当前歌曲 ID 定位。以首页未展示的歌单和未加载的歌曲验证入口和实际视口。分页请求要等待正在进行的查询刷新结束。Seen 1×（2026-11-25）。[验证记录](docs/project/progress.md#issue-595)
+
+### 新增原生插件容器时按平台更新热更新契约
+
+- v0.1.6 HAP 的 ArkTS 字节码没有 `songloft-plugin-frame`。v2.13.13 已包含组件，但同版签名清单允许旧壳热更新。在 Node 中用实际 v0.1.6 壳信息执行旧壳的验签与兼容代码，确认它接受该清单。[songloft-org/songloft-player-lynx#18](https://github.com/songloft-org/songloft-player-lynx/issues/18)
+- 以首个包含组件的正式 HAP 确定 HarmonyOS 最低壳版本。用实际旧 HAP 的不可变壳信息验证签名清单，再核对完整安装后的壳能否接受后续更新。Seen 1×（2026-11-23）。[验证记录](docs/project/progress.md#harmony-shell-plugin-frame)
+
+### 验证曲库补全时测量工具栏和列表
+
+- 390 宽 Chromium 中，旧版五条补全建议让搜索栏从 52 像素增高到 176 像素，工具栏和列表各下移 124 像素。
+- 补全浮层放在歌曲视图内、搜索栏外，使用同一输入框高度和间距定位。打开、点选和确认时测量搜索栏、工具栏与列表的位置。Seen 1×（2026-11-23）。[验证记录](docs/project/progress.md#library-search-suggestions)
+- Android 输入组件会在回填歌名后再次发出输入事件。把关闭状态与该歌名绑定，用户改动文字时重新显示候选。点选回归需要等原生输入回显处理完成。
+
+### 曲库切换视图时测量原生标题栏
+
+- Android 14 原生 Lynx 中，电台视图的显隐按钮撑起了 72 的标题栏，歌手和文件夹视图的较小按钮使标题栏降至约 68.2。三种内容类型的路由冒烟均通过时，这个布局差异仍会发生。
+- 让可选操作使用同一个触摸尺寸，并在各类视图中测量标题栏、文字和内容区的位置。新增 Android 回归覆盖全部 18 个视图，旧包在文件夹视图失败。Seen 1×（2026-11-22）。[验证记录](docs/project/progress.md#android-library-header)
+
+### 隐藏插件 iframe 时关闭渲染盒并保留文档
+
+- [songloft-org/songloft#590](https://github.com/songloft-org/songloft/issues/590) 的 iOS Web 截图显示，底栏已经切换，固定定位的插件 iframe 仍占据上半屏。[WebKit #272727](https://bugs.webkit.org/show_bug.cgi?id=272727) 记录过 `visibility: hidden` 下固定定位 iframe 的合成内容仍被绘制的情况。
+- 离开插件时设为 `display: none`，保留 DOM 节点和文档。重新进入时获取有效布局尺寸再显示。浏览器回归同时检查隐藏后的布局盒、命中目标、页面截图和原文档的状态。Seen 1×（2026-11-22）。[验证记录](docs/project/progress.md#issue-590)
+
+### Web 样式就绪后刷新兼容布局
+
+- Songloft v2.13.12 Docker 与智能音箱 v2026.11.20.1 在 Firefox ESR 153.6.0 复现了工具栏竖排和歌单无法续页。CSS 已声明 `flex`，但 `lynx-computed-display` 仍为 `linear`。100 首歌曲的列表视口和内容同为 6644 像素，滚轮后 `scrollTop` 仍为零。[songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
+- 兼容模式在运行时样式加载完成及应用样式插入后重新读取布局属性。使用同一个正式插件包检查独立页面和内嵌标签页的工具栏、搜索框与实际续页请求。Seen 1×（2026-11-21）。[验证记录](docs/project/progress.md#firefox-plugin-layout)
+
 ### 设置页复用共享行布局
 
 - 2026-11-21，`9150581` 的重置元数据复选框通过了曲库定向测试，但全量测试中的 `grouped-list.test.ts` 发现扫描页直接渲染了 `settings-row`。共享行组件负责分隔线和点击区域。
@@ -166,9 +236,15 @@
 ### FAVORITE-001：收藏失效订阅必须绑定服务器和账号
 
 - 范围：应用级收藏长轮询、Query 缓存与原生通知红心，songloft-org/songloft#563。
-- 规则：请求固定目标 URL，并在认证重试及缓存写入前验证会话；只有完整刷新成功后才推进游标。退出、后台及会话切换停止旧订阅，恢复必须重新对账。
-- 证据与 Done right：控制旧响应在切换后到达，新集合仍为 `{99}`；刷新失败后不确认游标；真实 QuickJS 插件经后端增删，Docker Chrome 的同一已打开页面红心依次 Add→Remove→Add，无心形按钮点击或页面刷新。完整 3793 项和两目标构建通过，见 [记录](docs/project/issue-563.md)。
-- Seen 1× (2026-11-11)。状态：新功能机制验证，提交前验证；交付状态见本批记录。
+- 规则：请求固定目标 URL，并在认证重试及缓存写入前验证会话；只有完整刷新成功后才推进游标。退出、后台及会话切换停止旧订阅并 abort 在途请求，恢复必须重新对账；同一 watcher 的启动必须单飞。
+- 证据与 Done right：控制旧响应在切换后到达，新集合仍为 `{99}`；刷新失败后不确认游标；本批新增停止即中止请求、迟到响应不刷新及重复启动单飞回归。真实 QuickJS 插件经后端增删，Docker Chrome 的同一已打开页面红心依次 Add→Remove→Add，无心形按钮点击或页面刷新。完整 3929 项和两目标构建通过，见 [记录](docs/project/issue-563.md) 与 [#591 记录](docs/project/issue-591.md)。
+- Seen 2× (2026-11-11, 2026-11-24)。状态：长轮询生命周期补强，客户端 Web 验证通过；报告人的 Docker 页面和原生设备待验。
+
+### 收藏乐观更新的回滚要核对会话和缓存快照
+
+- [songloft-org/songloft-player-lynx#20](https://github.com/songloft-org/songloft-player-lynx/pull/20) 的 `e654c998` 在旧收藏写请求失败后，把账号 A 的收藏集合写回了账号 B 的缓存。
+- 写入前及认证重试时核对发起时的服务器和账号。回滚还要核对原查询和乐观快照，避免覆盖新请求结果。用受控 Promise 在切换账号后释放旧请求，验证新缓存保留且等待中的旧写入不会发出。
+- Seen 1× (2026-11-26)。
 
 ### UI-006：窄屏歌曲行应重新分配信息层级并保留触摸面积
 
@@ -436,6 +512,7 @@
 - 规则：Lynx `bindtap` 沿祖先链冒泡。放在自带 `bindtap`（如 mini player 根节点点击导航 `/player`）内的弹层，不只触发器要 `catchtap`：面板与遮罩虽是触发器的兄弟节点，仍是该可点击祖先的后代。触发器的 catch 只保护开关本身，行点击和遮罩点击会继续冒泡。共享弹层组件要显式提供隔离开关，并同时覆盖 trigger / panel / backdrop；面板用 no-op `catchtap` 止冒泡，遮罩用 `catchtap` 关闭，不要靠调用方额外包 view。
 - 失败证据：Docker 无头 Chrome 首次点击 mini player「更多」后截图落在 `/player` 页而非菜单；触发器经 `bindtap` 冒泡到胶囊根的导航。修完触发器后同一批次再报：歌曲信息点开先跳全屏播放器才出弹窗（全局弹窗留在根级），均衡器被 `/player` 的第二次导航覆盖而打不开，睡眠定时面板随 ShellLayout 卸载一起消失。单测里 `fireEvent.tap` 只触达 `bindtap`，必须直接调用 `eventMap['catchEvent:tap']`。
 - Done right：`PopoverSurface` 的 `stopTriggerPropagation` 同时切换 trigger / panel / backdrop（mini player 传 `true`，其它入口不受影响）；无头 Chrome 1024×768 实测歌曲信息在列表页原地打开、均衡器进入 EQ 页、睡眠定时面板弹出、遮罩点击关闭且不导航（`/home/hanxi/songloft-ui-verify/mini-menu-{song-info,equalizer,sleep-timer}.png`）。
+- 2026-11-30 更新：迷你播放栏已将面板和遮罩移出可点击祖先。现在只在栏内保留触发按钮的 `catchtap`。[后续验证](docs/project/progress.md#issue-599-mini-menu)
 - Seen 1× (2026-10-23；同一批次的后续缺陷 2026-10-24 不重复计数)。状态：经验，未达到三日期升级阈值。
 
 ### IOS-001：临时文件选择器的异步结果不能依赖弱引用 delegate
@@ -646,6 +723,24 @@
 - 证据：API 34 模拟器上的 WebView 发起宿主播放并查询到系统 EQ，首次应用预设却由宿主返回 `Object.hasOwn is not a function`。此前 Node/Vitest 的播放桥测试已通过。
 - 改用 `Object.keys` 校验音效配置的自有字段。回归在隐藏 `Object.hasOwn` 的环境跑真实分发器。SDK 传输的 WebView 与执行宿主逻辑的 Lynx JS 运行时都需要单独核对。
 - Seen 1× (2026-11-19)。
+
+### Media3 音频处理器需要处理共享空缓冲区
+
+- 范围为 Android 音效处理器。Android 14 模拟器首次播放 WAV 时，Media3 在出现音频帧前传入 `AudioProcessor.EMPTY_BUFFER`。初始化阶段的 `replaceOutputBuffer(0)` 返回同一个对象，复制触发 `IllegalArgumentException`。
+- 在申请输出缓冲前检测空输入。回归使用 Media3 的真实共享缓冲区，修复前失败。音频样本正确性和实际播放需分别验证。 [记录](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21)。
+
+### 滤镜写入和清除需要等真实回执
+
+- 范围为 Lynx 插件音效与桌面 libmpv。2026-11-21 的自审用延迟回执复现宿主 EQ 抢写滤镜；首次回执与回滚均失败时，旧清除逻辑会直接返回成功。
+- 同一滤镜属性的所有写入走同一队列。清除时记录原生端是否可能已修改，直到恢复获得确认。两个回归在补修前均失败。 [验证记录](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21)。
+
+### iOS 均衡器需要用 AVAudioMix PCM 验证
+
+- Apple 音频探针复现旧 NBandEQ 的格式设置返回 -10868、渲染返回 -50。设置参数成功只能证明配置写入，无法证明读取了 tap 音频。
+- 为每个 tap 配置 planar Float32 AudioUnit 及输入回调。用 AVAssetReader 读取实际混音，验证指定频率增益和清除后恢复的 PCM。 [验收记录](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21)。
 
 ### DESKTOP-032 · 验收包内工具时计入首次加载耗时
 

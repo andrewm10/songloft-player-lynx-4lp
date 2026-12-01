@@ -31,6 +31,12 @@ location / {
 
 Vitest checks local index.html references and a type=module entry. Those checks cannot prove rendering. Historical development and production engine-entry differences caused black screens; the paths are now aligned.
 
+## Web startup diagnostics
+
+If the first screen has yet to render after eight seconds, the host page shows the startup stage and a **Copy diagnostics** button. The report times the engine's bundle request, response, and decoding, and includes the HTTP status once a response arrives. `bundle-fetch-error` indicates a request or response failure. `bundle-decode-error` indicates that reading or decoding failed after a readable HTTP 200 response. `bundle-worker-error` and `background-worker-error` identify the decoder and application workers respectively. The timeline identifies errors, message deserialization failures, and unhandled promise rejections. The panel closes when the first screen renders.
+
+The panel works over LAN HTTP. If the browser denies clipboard access, the panel selects the diagnostics so they can be copied manually. The report includes the startup stage, browser version, protocol, and timings. It omits the page address, request parameters, and raw errors.
+
 ## Browser file uploads
 
 Local plugin installation, cover uploads and backup uploads share a main-thread file control. After requesting an upload, use the visible file control in the panel to open the system picker; Cancel ends the operation. A hidden input clicked from a Worker RPC cannot reliably carry Safari's picker gesture. A blocked attempt may produce neither change nor cancel, leaving the page waiting. File selection has no deadline; the HTTP upload is limited to four minutes after selection and is aborted on timeout or cancellation. Failed uploads can be retried. Text JSON methods still receive no server URL or token.

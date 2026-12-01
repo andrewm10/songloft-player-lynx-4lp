@@ -1,5 +1,75 @@
 # Lynx Client Development Lessons
 
+### Check for overlap while dragging across sortable groups
+
+- With Android dev `5fde538f`, moving the last playlist, Radio, and the last song view to the tops of their groups made the song row cover the playlists during the gesture. A check after release misses that frame. Adding `boundaryId` alone still let a dragged row cover the editor toolbar on Android.
+- Give each group of rows its own boundary, stacking context, and clipping. Verify the row position and neighboring group during the gesture, then read back the saved order. Seen 1× (2026-11-30). [Verification](docs/project/progress.md#library-editor-sort-boundaries)
+
+### Test startup probes with the installed Android HTTP bridge
+
+- Lynx baseline `02cd2c9d` used `HEAD` to probe a plugin ordered first. The installed Android HTTP bridge attached an empty request body, and OkHttp 4.9.0 rejected the request before sending it. The client then treated the plugin as unavailable. The same OkHttp version reproduced the rejection on the JVM, and the regression tests failed on the old client. [songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
+- Use the existing `GET` path for native Android startup probes and send `Range: bytes=0-0` for a Lynx bundle. An Android 14 emulator running the Lynx 4.0 debug host with the updated JS received 206 and one byte from the published MIoT `2026.11.30.1` bundle and cold-started into the plugin. Removing the bundle produced the HTML fallback and opened Home. Restoring it opened MIoT on the next cold start. Seen 1× (2026-11-30).
+
+### Check browser support before injecting Web startup styles
+
+- Disabling the constructable stylesheet API in v2.13.13 caused Lynx to throw `CSSStyleSheet is not constructable` before the first screen. Safari shipped the API in 16.4. An ordinary `<style>` element applies the scroll rules and restored the login screen in the same browser fixture. [WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+- Keep startup diagnostics in the host HTML so they work independently of the Lynx module and IndexedDB. Test an entry module 404, invalid WASM, a delayed worker, and dismissal after a late first screen. Seen 1× (2026-11-30). [songloft-org/songloft#601 verification](docs/project/progress.md#issue-601-web-startup)
+
+### Check separate worker chunks on the older engine
+
+- Linux WebKit 15.4 reproduced the #601 follow-up over HTTPS. The main-thread realm was ready and the bundle returned 200 and decoded. The background worker failed to parse class static initialization blocks in the separate `lynx-core-chunk.js`. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
+- Inspect both the app bundle and the runtime chunks in the build output. Converting the eight simple assignments to static fields restored the standalone login screen in Linux WebKit 15.4. The diagnostics record the existing worker request, decoding, and worker errors. Seen 1× (2026-11-30). [WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+
+### Keep route-back policy dependent on pure navigation data
+
+- Navigation ordering commit `d9ee2548` made `destinations.ts` import the plugin configuration query module. Playlist details reads destinations through the route-back policy, and the Vitest async mock import stalled. The isolated playlist detail suite hit a 30-second timeout before running a test. [songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
+- Keep ordering in a navigation module with zero runtime imports and pass plugin configuration to destinations through a type-only import. All 65 tests across playlist details, navigation destinations, and navigation settings passed after the change. Seen 1× (2026-11-30).
+
+### Verify playback popover hit testing with a real mouse
+
+- In Docker Chrome, the More menu was visible over the plugin page and the row received mouse-down. Mouse-up and click failed to reach the menu, while DOM `.click()` ran the action. Mount the panel and backdrop next to the clipped playback bar and stop the trigger's tap inside the bar. Click the menu rows and the backdrop over the plugin, then verify that the iframe keeps its document and remains interactive. Seen 1× (2026-11-30). [songloft-org/songloft#599 verification](docs/project/progress.md#issue-599-mini-menu)
+
+### Capture the plugin entry when opening fullscreen playback
+
+- The #599 return fixture opens fullscreen from a plugin tab with Home recorded as the shell’s latest page. The baseline resolver returned Home. Fullscreen navigation now carries the plugin identifier and its tab or manager parameters in route state and returns through the typed plugin route. Clicking Close in Docker Chrome 121 returned to the original tab at both viewport widths and preserved the iframe document. Seen 1× (2026-11-27). [songloft-org/songloft#599 verification](docs/project/progress.md#issue-599)
+
+### Sample plugin worker timing entries when Web controls slow over time
+
+- On the original smart speaker voice page, a status frame per second grew the User Timing mark buffer, and `clearMarks()` dominated the CPU profile. Clear marks and measures independently, then replay the same frames with tracing temporarily disabled and compare worker CPU and actual click delays. Seen 1× (2026-11-25). [songloft-org/songloft#591 verification](docs/en/project/issue-591.md#web-user-timing)
+- Port both source and production patches when upgrading Web Core. Open an existing released plugin with the newly built embedded client and verify its bridge, input, and worker timing buffers. Check whether new tag aliases in 0.26.9 bypass local element subclasses. [Upgrade verification](docs/en/project/issue-591.md#lynx-upgrade)
+- Resolve the Lynx 4.2.0 iOS podspecs from the official Lynx Specs source and verify both Podfile locks. Lynxtron Builder 0.0.31 bundles its patched toolchain. Check the patches and downloader API in the published npm package before removing the duplicate local patches. Seen 1× (2026-11-25). [Upgrade verification](docs/en/project/issue-591.md#lynx-upgrade)
+
+### Check playback shortcuts when switching client implementations
+
+- Flutter uses the playback context on Home and on playlist details. The Lynx Web and Android clients used with Songloft v2.13.13 lacked both shortcuts, requiring users to find the playlist or track again. [songloft-org/songloft#595](https://github.com/songloft-org/songloft/issues/595)
+- Open the playlist from the playback source and locate the current track by ID in that playlist. Test a playlist outside the Home preview and a track on an unloaded page, and check the actual list viewport. Wait for any in-flight query refresh before requesting the next page. Seen 1× (2026-11-25). [Verification](docs/project/progress.md#issue-595)
+
+### Update the platform’s bundle contract when adding a native plugin container
+
+- The v0.1.6 HAP’s ArkTS bytecode lacked `songloft-plugin-frame`. The v2.13.13 HAP included it, but the old shell’s verification code accepted that release’s signed manifest when run in Node with the actual v0.1.6 shell metadata. [songloft-org/songloft-player-lynx#18](https://github.com/songloft-org/songloft-player-lynx/issues/18)
+- Set the HarmonyOS minimum shell version to the first stable HAP with the component. Test the signed manifest with the old HAP’s immutable shell metadata and confirm that the full replacement shell accepts later updates. Seen 1× (2026-11-23). [Verification](docs/project/progress.md#harmony-shell-plugin-frame)
+
+### Measure the toolbar and list when testing library suggestions
+
+- At a 390-pixel viewport width in Chromium, five suggestions increased the old search bar height from 52 to 176 pixels and pushed the toolbar and list down by 124 pixels.
+- Anchor the suggestions within the song view, outside the search bar, using the shared input height and spacing. Measure the search bar, toolbar, and list when opening suggestions, choosing a title, and confirming the search. Seen 1× (2026-11-23). [Verification](docs/project/progress.md#library-search-suggestions)
+- The Android input emits another input event after a title is filled in. Tie dismissal to that title and show suggestions again when the user changes the text. Selection checks should wait for the native input echo to settle.
+
+### Measure the native header when switching library views
+
+- On Android 14, the radio visibility button sized the native Lynx header to 72 layout pixels. The smaller actions in Artist and Folders brought the header down to about 68.2. The route smoke tests passed for all three content types while the layout still shifted.
+- Give optional header actions the same touch target and measure the positions of the header, title, and content across views. The Android regression covers all 18 views and fails on Folders in the old APK. Seen 1× (2026-11-22). [Verification](docs/project/progress.md#android-library-header)
+
+### Hide plugin iframe rendering while keeping the document alive
+
+- The iOS Web screenshots in [songloft-org/songloft#590](https://github.com/songloft-org/songloft/issues/590) show a fixed plugin iframe still covering the upper part of the screen after the selected tab changed. [WebKit #272727](https://bugs.webkit.org/show_bug.cgi?id=272727) documents composited content still painting inside fixed iframes with `visibility: hidden`.
+- Set `display: none` when leaving a plugin and keep its node and document attached. Wait for a usable layout box before showing it again. Check rendering geometry, hit testing, screenshots, and retained document state in the browser. Seen 1× (2026-11-22). [Verification](docs/project/progress.md#issue-590)
+
+### Refresh Web compatibility layout when styles arrive
+
+- Songloft v2.13.12 Docker with MIoT v2026.11.20.1 reproduced a stacked toolbar and blocked pagination in Firefox ESR 153.6.0. CSS already declared `flex`, while `lynx-computed-display` still held `linear`. The 100-song list had a 6,644 px viewport and the same content height. A wheel gesture left `scrollTop` at zero. [songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
+- Refresh compatibility layout attributes when the runtime stylesheet loads and when an app stylesheet is inserted. Use the same published plugin to verify toolbar and search geometry and real pagination requests in both the direct page and the embedded tab. Seen 1× (2026-11-21). [Verification](docs/project/progress.md#firefox-plugin-layout)
+
 ### Reuse the shared settings row layout
 
 - On 2026-11-21, the reset metadata checkbox in `9150581` passed the focused library tests. The full suite's `grouped-list.test.ts` caught the scan page rendering `settings-row` directly. The shared row component owns the separator and tap area.
@@ -166,9 +236,15 @@ Include rule, scope, full owner/repo#number, failure/fix commit SHAs, actual val
 ### FAVORITE-001: Favorite invalidation subscriptions must bind server and account
 
 - Scope: app-level favorite long polling, Query caches and native notification hearts, songloft-org/songloft#563.
-- Rule: fix each request URL and verify its session before auth replay and cache writes. Advance the cursor only after successful reconciliation. Logout, backgrounding and session changes stop old subscriptions; resume must reconcile again.
-- Evidence and Done right: an old response arriving after a switch leaves the new `{99}` set intact; refresh failures do not acknowledge cursors. Real QuickJS writes through the backend switch the same Docker Chrome page from Add→Remove→Add without heart clicks or page reload. All 3793 tests and both build targets passed; [record](docs/en/project/issue-563.md).
-- Seen 1× (2026-11-11). Status: new-feature mechanism validation, pre-commit validation; delivery status is tracked in the batch record.
+- Rule: fix each request URL and verify its session before auth replay and cache writes. Advance the cursor only after successful reconciliation. Logout, backgrounding, and session changes stop old subscriptions and abort in-flight requests. Resume must reconcile again, and one watcher must have one running loop.
+- Evidence and Done right: an old response arriving after a switch leaves the new `{99}` set intact; refresh failures do not acknowledge cursors. This batch adds regressions for immediate abort on stop, late-response suppression, and single-flight startup. Real QuickJS writes through the backend switch the same Docker Chrome page from Add→Remove→Add without heart clicks or page reload. All 3929 tests and both build targets passed; [record](docs/en/project/issue-563.md) and [#591 record](docs/en/project/issue-591.md).
+- Seen 2× (2026-11-11, 2026-11-24). Status: long-poll lifecycle hardening, client Web validation passed; the reporter's Docker page and native devices remain pending.
+
+### Check the session and cache snapshot before rolling back an optimistic favorite
+
+- In [songloft-org/songloft-player-lynx#20](https://github.com/songloft-org/songloft-player-lynx/pull/20) at `e654c998`, a failed favorite write from account A restored its snapshot into account B's cache.
+- Check the original server and account before sending or retrying the write. During rollback, also compare the original query and optimistic snapshot to protect newer results. Release a delayed request after switching accounts to verify that the new cache stays intact and an old queued write never goes out.
+- Seen 1× (2026-11-26).
 
 ### UI-006: Reallocate narrow-row information while preserving touch targets
 
@@ -436,6 +512,7 @@ Include rule, scope, full owner/repo#number, failure/fix commit SHAs, actual val
 - Rule: Lynx `bindtap` bubbles to ancestors. For a popover placed inside an element with its own `bindtap` (such as the mini-player root navigating to `/player`), catching on the trigger alone is not enough: the panel and the backdrop are siblings of the trigger but still descendants of that tappable ancestor. The trigger's catch only protects the toggle; row taps and backdrop taps keep bubbling. Shared overlay components should expose an explicit isolation switch covering trigger, panel and backdrop — a no-op `catchtap` on the panel to stop the bubble, and `catchtap` on the backdrop that also closes — instead of asking callers to wrap the trigger in another view.
 - Failure evidence: The first headless-Chrome run tapping the mini-player "more" button landed on `/player` instead of the menu; the trigger bubbled through `bindtap` to the capsule root's navigation. After that trigger fix, the same batch reported: song info navigated to the full player before its (root-mounted) dialog appeared, the equalizer was overridden by the second `/player` navigation and never opened, and the sleep-timer sheet disappeared with the unmounted shell. In tests `fireEvent.tap` only reaches `bindtap`; call `eventMap['catchEvent:tap']` directly.
 - Done right: `PopoverSurface`'s `stopTriggerPropagation` now switches trigger, panel and backdrop together (the mini player passes `true`; other call sites are unchanged). Headless Chrome at 1024×768 confirms song info opens in place over the list, the equalizer enters its page, the sleep-timer sheet opens, and a backdrop tap closes without navigating (`/home/hanxi/songloft-ui-verify/mini-menu-{song-info,equalizer,sleep-timer}.png`).
+- Update (2026-11-30). The mini-player now mounts its panel and backdrop outside the tappable ancestor. The trigger retains `catchtap` inside the bar. [Follow-up verification](docs/project/progress.md#issue-599-mini-menu)
 - Seen 1× (2026-10-23; the follow-up defect on 2026-10-24 is the same batch and is not counted again). Status: lesson; below the three-date promotion threshold.
 
 ### IOS-001: Async picker results must not depend on a weak delegate
@@ -646,6 +723,24 @@ Include rule, scope, full owner/repo#number, failure/fix commit SHAs, actual val
 - On an API 34 emulator the WebView started host playback and detected the system EQ. The first preset application then failed in the host with `Object.hasOwn is not a function`, despite the Node/Vitest bridge tests passing.
 - Validate the profile's own keys with `Object.keys` and exercise the real dispatcher in a regression with `Object.hasOwn` removed. Verify the plugin WebView transport and the separate Lynx host JS runtime.
 - Seen 1× (2026-11-19).
+
+### Handle Media3's shared empty audio buffer
+
+- Scope is the Android audio effects processor. On Android 14, Media3 passed `AudioProcessor.EMPTY_BUFFER` before the first WAV sample. Initially, `replaceOutputBuffer(0)` returns the same object and copying it raises `IllegalArgumentException`.
+- Check for empty input before requesting an output buffer. The regression uses Media3's actual shared buffer and failed before the fix. Verify PCM sample output and real playback separately. [Record](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21).
+
+### Confirm audio filter writes and cleanup
+
+- Scope is Lynx plugin effects and desktop libmpv. The 2026-11-21 review reproduced a host EQ edit overwriting an in-flight filter write with a delayed reply. When both the first reply and rollback failed, the old clear path returned success without contacting the host.
+- Use one queue for all writes to the filter property. Track whether native state might have changed until restoration is confirmed. Both regressions failed before the fix. [Verification](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21).
+
+### Verify iOS equalization through AVAudioMix PCM
+
+- The Apple probe reproduced status -10868 when configuring the old NBandEQ format and -50 when rendering. Successful parameter writes only confirm the configuration was accepted.
+- Give each tap a planar Float32 AudioUnit and an input callback. Read the mixed PCM through AVAssetReader to verify gain at the target frequency and restoration after clear. [Verification](docs/project/progress.md#plugin-spatial-effects)
+- Seen 1× (2026-11-21).
 
 ### DESKTOP-032 · Allow for first-load latency when checking packaged tools
 
