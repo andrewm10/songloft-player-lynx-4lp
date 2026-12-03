@@ -1,0 +1,208 @@
+name: Build Android APK (Leapmotor 4LP)
+
+# 零跑车机全是 Android，本 fork 只需要安卓成品 APK。
+# 4LP 定制：① 构建期把应用内 densityDpi 固定为 1024（车机实测字体偏小的修正）；
+#          ② 产物统一命名为 songloft-lynx-android-4lp.apk，和原版区分。
+# 本工作流是从上游 build-and-release.yml 中裁出的「只构建安卓」版本：
+#   保留 prepare（JS 构建 + tag/版本校验）与 android（签名 APK + 校验）两个 job；
+#   删除 web / ios / harmony / release 全家桶。
+# 为什么不去改上游的 build-and-release.yml：
+#   1) sync 每次 merge -X theirs 上游，改上游文件会被覆盖，不持久；
+#   2) GITHUB_TOKEN 无权修改 .github/workflows/ 下的文件（GitHub 硬限制）。
+#   本文件是 fork 自建、上游没有，merge 不会碰它，sync 只负责派发它。
+#
+# 由 sync-upstream.yml 以 `gh workflow run build-android.yml --ref <tag>` 派发；
+# 也可在 Actions 页手动 Run（需先在项目 Settings 切到目标 tag 或 main）。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: leapmotor-android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SONGLOFT_BUILD_METADATA: ${{ github.workspace }}/.build/version.json
+  SONGLOFT_TEST_BRIDGE: "false"
+  # 车机实测：把应用内 densityDpi 固定为 1024 后字体大小合适。
+  SONGLOFT_ANDROID_DPI: "1024"
+
+jobs:
+  prepare:
+    name: JS validation and build metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      release_tag: ${{ steps.metadata.outputs.release_tag }}
+      channel: ${{ steps.metadata.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare shared metadata (validates v* tag against package.json)
+        id: metadata
+        env:
+          SONGLOFT_UPDATE_PUBLIC_KEY: ${{ vars.LYNX_UPDATE_PUBLIC_KEY }}
+        run: node scripts/prepare-build.mjs
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm test
+      - run: pnpm run test:release
+      - name: Share exact bundles and metadata with android
+        uses: actions/upload-artifact@v4
+        with:
+          name: js-bundles
+          path: |
+            dist/
+            .build/version.json
+            .build/native-host.json
+            .build/bundle-host.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: js-bundles
+      - run: node scripts/copy-bundle-android.mjs
+      - name: Pin in-app density to ${{ env.SONGLOFT_ANDROID_DPI }} (4LP)
+        # 车机字体偏小：只在 CI 的临时 checkout 里注入 densityDpi 覆盖，
+        # 不改车机系统 DPI、不影响其他 App，也不把改动提交回仓库。
+        # 锚点缺失或命中多处直接失败，避免产出“看着正常但字体没变大”的包。
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          DPI = os.environ["SONGLOFT_ANDROID_DPI"]
+          MARKER = "// 4lp: fixed densityDpi"
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              raise SystemExit(1)
+
+          def inject(path, anchor, kotlin):
+              target = Path(path)
+              if not target.is_file():
+                  fail("missing target: " + path)
+              text = target.read_text(encoding="utf-8")
+              if MARKER in text:
+                  print("[unchanged] " + path)
+                  return
+              count = text.count(anchor)
+              if count != 1:
+                  fail("%s anchor count=%d, expected 1" % (path, count))
+              target.write_text(text.replace(anchor, anchor + "\n" + kotlin + "\n", 1), encoding="utf-8")
+              print("[patched] " + path + " densityDpi=" + DPI)
+
+          inject(
+              "android/app/src/main/java/org/songloft/lynx/MainActivity.kt",
+              "class MainActivity : Activity() {",
+              """    """ + MARKER + """
+              override fun attachBaseContext(newBase: android.content.Context) {
+                  val config = android.content.res.Configuration(newBase.resources.configuration)
+                  config.densityDpi = """ + DPI + """
+                  super.attachBaseContext(newBase.createConfigurationContext(config))
+              }""",
+          )
+
+          inject(
+              "android/app/src/main/java/org/songloft/lynx/SongloftApplication.kt",
+              "class SongloftApplication : Application() {",
+              """    """ + MARKER + """
+              override fun attachBaseContext(base: android.content.Context) {
+                  val config = android.content.res.Configuration(base.resources.configuration)
+                  config.densityDpi = """ + DPI + """
+                  super.attachBaseContext(base.createConfigurationContext(config))
+              }""",
+          )
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-34 build-tools;34.0.0
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure release signing
+        # 缺任一签名 secret 立即失败，绝不产出未签名/debug 签名的包。
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing Android signing secret: $name"; exit 1; fi
+          done
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "SONGLOFT_REQUIRE_SIGNING=true" >> "$GITHUB_ENV"
+      - name: Build APK and native tests
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest
+      - name: Inspect APK version, payload and signature
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/release/app-release.apk songloft-lynx-android-4lp.apk
+          python3 scripts/verify-package.py android songloft-lynx-android-4lp.apk .build/version.json
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose songloft-lynx-android-4lp.apk
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-4lp
+          path: songloft-lynx-android-4lp.apk
+          if-no-files-found: error
+          retention-days: 30
+      # 发布到 Releases：无论从 tag 还是手动 Run 触发，都要把 APK 推送到 Release。
+      # 关键：不能用 `if: startsWith(github.ref, 'refs/tags/v')` 卡发布——
+      #   手动 Run workflow 时 ref 是 refs/heads/main，会被这个条件跳过，导致
+      #   「APK 构建成功但 Releases 页空空如也」。release_tag 由 prepare 从
+      #   package.json 版本推导，本身就带 v 前缀（如 v2.13.12），可直接使用。
+      # 也不能用 continue-on-error——发布失败必须显式报错，否则被吞掉后
+      #   workflow 显示成功却根本没发布，难以排查。
+      - name: Publish APK to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "ref=$GITHUB_REF  release_tag=$TAG  repo=$GH_REPO"
+          if [ -z "$TAG" ]; then echo "::error::prepare 未产出 release_tag，无法发布"; exit 1; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，上传/覆盖 APK"
+            gh release upload "$TAG" songloft-lynx-android-4lp.apk --clobber
+          else
+            echo "新建 Release $TAG"
+            gh release create "$TAG" songloft-lynx-android-4lp.apk \
+              --title "$TAG (Leapmotor 4LP)" \
+              --notes "零跑方控适配版 Android APK（4LP：应用内 densityDpi 固定 1024）。"
+          fi
+          echo "已发布 APK 到 Release $TAG"
