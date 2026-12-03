@@ -521,6 +521,28 @@ test('actual embedded Web output retains the bundle and engine after clearing st
     'utf8',
   )
   assert.doesNotMatch(backgroundCore, /\bstatic\s*\{/)
+  // WebKit 15.4 cannot register even the first element when a decorator
+  // assigns its outer bindings using a grouped callee in a class field.
+  const elements = readFileSync(join(directory, 'web-core/static/js/async/web-elements.js'), 'utf8')
+  assert.doesNotMatch(elements, /static #[\w$]+=\{[ce]:\[[\w$,]+\]\}=\(0,[\w$]+\._\)\(this,/)
+  // Legacy browsers ignore @property's non-inheriting --flex registration.
+  // Both forms of the fallback stylesheet must reset it on every element.
+  const mainCore = readFileSync(
+    join(directory, 'web-core/static/js/async/web-core-main-chunk.js'),
+    'utf8',
+  )
+  assert.ok(
+    /__CreatePage\(e,t\)\{if\(w\)return w;let n=document\.createElement\("div"\);[^}]+n\.addEventListener\('click', function allowSongloftPageClick/.test(mainCore),
+    'Legacy WebKit must find a rendered click listener inside the Lynx shadow root',
+  )
+  assert.ok(
+    /\*\{--lynx-display:linear;[^}]+;--flex:initial\}/.test(mainCore),
+    'The minified Web Core compatibility stylesheet must reset --flex',
+  )
+  assert.ok(
+    /\* \{\\n    --lynx-display: linear;[^}]+\\n    --flex: initial;\\n  \}/.test(mainCore),
+    'The expanded Web Core compatibility stylesheet must reset --flex',
+  )
   assert.ok(
     !readFileSync(join(directory, 'index.html'), 'utf8').includes(
       'global-props=\'{"deployMode":"standalone"}\'',

@@ -15,6 +15,7 @@ import {
   getLastContentLocation,
   getLastShellLocation,
   getNavPaths,
+  type ContentLocation,
 } from '../../shared/nav/shell-navigation.js'
 import { pluginRouteLocation, resolveRouteBack, type BackAction, type PluginRouteLocation } from '../../shared/nav/route-back.js'
 // `import type` of a *value* binding: erased at compile time, so the route tree is
@@ -36,7 +37,12 @@ export function getBackRouter(): AppRouter | null {
   return appRouter
 }
 
-interface PlayerRouteState extends HistoryState {
+export interface ContentReturnState extends HistoryState {
+  videoReturnContent?: ContentLocation
+  cacheTasksReturnContent?: ContentLocation
+}
+
+interface PlayerRouteState extends ContentReturnState {
   playerReturnPlugin?: PluginRouteLocation
   videoReturnPlugin?: PluginRouteLocation
 }
@@ -89,6 +95,8 @@ export function currentBackAction(): BackAction | null {
     navPaths: getNavPaths(),
     playerReturnPlugin: state?.playerReturnPlugin,
     videoReturnPlugin: state?.videoReturnPlugin,
+    videoReturnContent: state?.videoReturnContent,
+    cacheTasksReturnContent: state?.cacheTasksReturnContent,
     // A plugin page entered through its nav tab (`?tab=true`) is a tab root;
     // the same pathname pushed from the grid / manager is a sub-page. See
     // `RouteBackContext.pluginTabEntry`.
@@ -98,6 +106,9 @@ export function currentBackAction(): BackAction | null {
     pluginManagerEntry:
       location.pathname.startsWith('/plugin/')
       && (location.search as { from?: unknown }).from === 'manager',
+    pluginPlayerEntry:
+      location.pathname.startsWith('/plugin/')
+      && (location.search as { from?: unknown }).from === 'player',
     lastShellLocation: getLastShellLocation(),
     lastContentLocation: getLastContentLocation() ?? undefined,
     lastLibrarySearch: getLastLibrarySearch(),

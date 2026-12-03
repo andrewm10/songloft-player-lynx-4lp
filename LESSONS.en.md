@@ -1,5 +1,21 @@
 # Lynx Client Development Lessons
 
+### Verify Lynx Web plugin upgrades in the original browser session
+
+- The embedded Web host in Songloft v2.13.14 (`a58fe65`) loaded each plugin bundle from a fixed URL, and the server allowed browsers to cache it for a year. Chrome 121 opened MIoT v2026.12.2.2 over a LAN address before upgrading it in place to v2026.12.2.3. The server served the new bytes, yet the original session still threw `isIntercomCommand is not a function`. Clearing the HTTP cache alone restored the voice command panel in the same session. [songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
+- Use the installed plugin's `zip_hash` in the Web frame's bundle URL. Both URL regression tests failed at Lynx baseline `80fc7717`. With the updated Web build, repeating the upgrade in one browser session requested the new hash, expanded the voice command panel, and switched back to conversation monitoring.
+- Changing the old frame's URL when reopening the plugin in the same document raised runtime errors. Use the existing disposal path and wait for it to finish before creating a new frame. The new lifecycle regression found the old element with the previous implementation and passed after the change. Seen 1× (2026-12-03).
+
+### Verify the store proxy through request order and destination
+
+- Lynx at baseline `180f8fe7` requested the initial catalog before the GitHub proxy setting arrived. After saving a replacement in Network Proxy settings, the store could keep using the cached address for five minutes. Both regression tests failed on the previous implementation. [songloft-org/songloft-plugin-registry#21](https://github.com/songloft-org/songloft-plugin-registry/pull/21#issuecomment-7336993532)
+- Wait for the shared proxy query before requesting the catalog, read the setting again on manual refresh and invalidate the shared cache after saving. Headless Chrome delayed the settings response by 1.6 seconds and confirmed that the catalog requests then went to mirror A. After saving mirror B in settings, reopening and refreshing the store both contacted B. Seen 1× (2026-12-02).
+
+### Verify both native HTML plugin entries with document IDs
+
+- A navigation tab and a home-grid page can share a plugin path. Include the entry type when deciding which WebView is visible. Assign an ID to each uncached test document and read its counter and scroll offset on touch to verify reloads, hit testing and isolation. On Android 14 the tab kept document 3 and the home grid used document 4. Seen 1× (2026-12-02). [Verification](docs/project/progress.md#mobile-html-plugin-tabs)
+- Count document requests when opening full-screen lyrics. An intermediate fix preserved the original document and scroll offset, yet briefly created a second WebView because the destination URL changed before the displayed route. Derive player placement and plugin ownership from the match displayed by the outlet. [Lyrics round-trip](docs/project/progress.md#mobile-html-plugin-player)
+
 ### Check for overlap while dragging across sortable groups
 
 - With Android dev `5fde538f`, moving the last playlist, Radio, and the last song view to the tops of their groups made the song row cover the playlists during the gesture. A check after release misses that frame. Adding `boundaryId` alone still let a dragged row cover the editor toolbar on Android.
@@ -19,6 +35,14 @@
 
 - Linux WebKit 15.4 reproduced the #601 follow-up over HTTPS. The main-thread realm was ready and the bundle returned 200 and decoded. The background worker failed to parse class static initialization blocks in the separate `lynx-core-chunk.js`. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
 - Inspect both the app bundle and the runtime chunks in the build output. Converting the eight simple assignments to static fields restored the standalone login screen in Linux WebKit 15.4. The diagnostics record the existing worker request, decoding, and worker errors. Seen 1× (2026-11-30). [WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+- Retesting on an iPhone in the same issue found that the rendered login screen could still be unresponsive. Use browser gestures to verify input focus, the agreement checkbox, and a login request on older engines. Linux WebKit 15.4 completed all three on `b551a669`. The iPhone requires separate evidence. [Interaction verification](docs/project/progress.md#issue-601-web-login-interaction)
+- The iPhone report from the build containing `48c3c44` captured a post-render rejection marker. The worker sent only the stage code, so the exception details were unavailable. Trigger a rejection in the actual worker and click Copy to verify the report includes actionable exception fields and omits arbitrary text and addresses. This is part of the same #601 investigation. [Exception detail verification](docs/project/progress.md#issue-601-web-worker-error-details)
+
+- When Login renders but ignores input, check the earliest host console error, `customElements.get('x-input')`, and the native input in its shadow root. In #601, WebKit 15.4 threw a `ReferenceError` during element registration before the worker received failed `setValue` callbacks. Cross-check source locations against the raw stack. The reported 16785 corresponded to an offset within the file in this case. This belongs to the same #601 incident. [Reproduction and verification](docs/project/progress.md#issue-601-web-element-registration)
+- Measure the actual layout after login too. In #601, WebKit 15.4 loaded the app stylesheet but ignored `@property`, so children inherited their parent's `--flex`. Resetting the shorthand on each element in the compatibility stylesheet restored the Home topbar from 322px to 74px and the playlist strip from 105px to 168px. This belongs to the same #601 incident. [Home verification](docs/project/progress.md#issue-601-web-home-flex)
+- After checking touch hit targets, verify that the browser dispatches a `click`. In #601, older WebKit delivered touch events to the bottom navigation and Library view switcher, and mouse clicks worked, but touch did not generate a click for the ShadowRoot delegate. A passive listener on the rendered Web Core page restored browser-generated clicks. Verify list scrolling with trusted touch movement, scroll offsets, and pagination requests. This belongs to the same #601 incident. [Click and scrolling verification](docs/project/progress.md#issue-601-web-page-touch)
+- The first gesture in the #601 device report only identified `SCROLL-VIEW`. Capture a separate vertical swipe for each page and read `clientHeight`, `scrollHeight`, and `scrollTop` on the same scrolling node. On the Web `x-list`, `scrollHeight` forwards to the inner shadow element, while the host's `clientHeight` measures the outer element. This belongs to the same incident. [Scroll diagnostics](docs/project/progress.md#issue-601-web-library-scroll)
+- The Web `x-list` scroller inherits `overflow` from its host. Check the CSS in the shipped runtime because minification can merge both axes into `overflow: clip scroll`, which older browsers discard as a whole. Put `overflow: hidden scroll` before the original declaration and swap the axes for horizontal lists. This belongs to the same #601 incident. [Overflow fallback verification](docs/project/progress.md#issue-601-web-list-overflow)
 
 ### Keep route-back policy dependent on pure navigation data
 
@@ -107,7 +131,8 @@
 - Validation covers the playback lyric store and word-timed LRC parsing at baseline `f624965610b21fab03d8aec33b08d34cb90a1cba`. [songloft-org/songloft-player#54](https://github.com/songloft-org/songloft-player/issues/54)
 - The existing angle-tag parser tests passed, but the store called that parser only for `lxlyric`. Four new regressions failed on the old implementation, covering inline single brackets, LX relative offsets, double brackets, and field selection.
 - Standard `.lrc` sidecars travel in `lyric`. Prefer `lxlyric` when it has usable word times. Exercise representative files through the store, cache, and player, including consecutive leading tags that repeat a standard LRC line.
-- Seen 1× (2026-11-18).
+- On 2026-12-03, PR #25 stripped the brackets from line and word tags when saving adjusted lyrics. Assert the actual lyric fields in the PUT request, then parse the output and check timestamp order, word tags, and repeated lines. The PUT replaces the entire payload, so include existing companion fields even when the player displays another track. [Verification](docs/project/progress.md#lynx-pr25-follow-up)
+- Seen 2× (2026-11-18, 2026-12-03).
 
 ### DESKTOP-002: isolate Node and Lynx weak N-API C++ wrapper symbols
 
@@ -741,6 +766,12 @@ Include rule, scope, full owner/repo#number, failure/fix commit SHAs, actual val
 - The Apple probe reproduced status -10868 when configuring the old NBandEQ format and -50 when rendering. Successful parameter writes only confirm the configuration was accepted.
 - Give each tap a planar Float32 AudioUnit and an input callback. Read the mixed PCM through AVAssetReader to verify gain at the target frequency and restoration after clear. [Verification](docs/project/progress.md#plugin-spatial-effects)
 - Seen 1× (2026-11-21).
+
+### Preserve the original player gain during Android EQ fades
+
+- A Kotlin probe of the merged PR #24 code showed that the first EQ change ran at 25% gain. A second request made at zero gain left the player muted.
+- Capture the restore gain once per fade. Let the player receive zero gain, execute queued effect writes during the silent interval, and restore the original gain when the fade ends. Host and plugin EQ writes use this path, and plugins receive their acknowledgments after the write. [Verification](docs/project/progress.md#lynx-plugin-effects-pr24)
+- Seen 1× (2026-12-03).
 
 ### DESKTOP-032 · Allow for first-load latency when checking packaged tools
 

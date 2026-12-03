@@ -35,6 +35,7 @@
  * 5. `web-core-main-chunk.js` — refresh compatibility layout attributes when
  *    the runtime stylesheet loads or the app installs a stylesheet. Firefox
  *    can connect elements before either stylesheet is ready.
+ *    Reset the non-inherited flex shorthand in the same compatibility layout.
  *
  * Invoked by the `postinstall` script in package.json. Idempotent: each
  * replacement is skipped when its output marker is already present.
@@ -104,27 +105,67 @@ function watchSongloftLayoutStyles(root, stylesheet) {
 `
 
 const WEB_CORE_JS = join('dist', 'client_prod', 'static', 'js')
+
+// WebKit bug 236843: a parenthesized expression in a class field can lose
+// its outer bindings. The first decorator then throws before x-input is
+// registered. Call the helper with the same undefined receiver and arguments.
+function patchWebElementDecorators() {
+  const file = join(webCoreDir, WEB_CORE_JS, 'async', 'web-elements.js')
+  const source = readFileSync(file, 'utf8')
+  const original = '}=(0,oB._)(this,'
+  const compatible = '}=oB._.call(void 0,this,'
+  const patched = source.replaceAll(original, compatible)
+  // Web Core 0.26.9 emits 69 such initializers. Check on repeated installs too.
+  if (patched.split(compatible).length - 1 !== 69) {
+    throw new Error('Unexpected Web Core decorator initializers in ' + file)
+  }
+  if (patched !== source) writeFileSync(file, patched)
+}
+
+// Only send plain fields across the worker boundary. Rejection reasons may be
+// arbitrary objects, including values that cannot be cloned or have getters.
+function readSongloftWorkerError(reason, event) {
+  const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : undefined
+  const detail = event ? {
+    message: text(event.message, 512),
+    filename: text(event.filename, 2048),
+    line: event.lineno,
+    column: event.colno,
+  } : { message: text(reason, 512) }
+  try {
+    if (reason instanceof Error || reason instanceof DOMException) {
+      detail.name = text(reason.name, 64)
+      detail.message = text(reason.message, 512) || detail.message
+      detail.stack = text(reason.stack, 4096)
+    }
+  } catch { /* keep the browser event fields when an error getter throws */ }
+  return detail
+}
+
 const START_OBSERVED_WORKER = `function startObservedSongloftWorker(url, options, role) {
-  function report(code, url, status) {
+  const readError = ${readSongloftWorkerError};
+  function report(code, url, status, error) {
     window.dispatchEvent(new CustomEvent('songloft-web-startup', {
-      detail: { code, url, status },
+      detail: { code, url, status, error },
     }));
   }
   let worker;
   try {
     worker = new Worker(url, options);
   } catch (error) {
-    report(role + '-error');
+    report(role + '-error', undefined, undefined, readError(error));
     throw error;
   }
   report(role + '-created');
-  worker.addEventListener('error', () => report(role + '-error'));
+  worker.addEventListener('error', (event) => {
+    report(role + '-error', undefined, undefined, readError(event.error, event));
+  });
   worker.addEventListener('messageerror', () => report(role + '-message-error'));
   worker.addEventListener('message', ({ data }) => {
     if (!data) return;
     if (data.songloftStartup) {
       report(data.songloftStartup === 'unhandled-rejection'
-        ? role + '-unhandled-rejection' : data.songloftStartup, data.url, data.status);
+        ? role + '-unhandled-rejection' : data.songloftStartup, data.url, data.status, data.error);
     } else if (role === 'bundle-worker') {
       if (data.type === 'ready') report('bundle-worker-ready');
       if (data.type === 'done') report('bundle-decoded', data.url);
@@ -133,12 +174,26 @@ const START_OBSERVED_WORKER = `function startObservedSongloftWorker(url, options
   return worker;
 }`
 
+const PREVIOUS_WORKER_OBSERVER = {
+  from: /function startObservedSongloftWorker\(url, options, role\) \{\n  function report\(code, url, status\) \{[\s\S]*?\n\}/,
+  to: START_OBSERVED_WORKER,
+}
+
 // Worker rejections do not propagate to the document's unhandledrejection handler.
 const OBSERVE_WORKER_REJECTIONS = `
+self.addEventListener('unhandledrejection', (event) => {
+  const readError = ${readSongloftWorkerError};
+  self.postMessage({ songloftStartup: 'unhandled-rejection', error: readError(event.reason) });
+});
+`
+const PREVIOUS_REJECTION_OBSERVER = {
+  from: `
 self.addEventListener('unhandledrejection', () => {
   self.postMessage({ songloftStartup: 'unhandled-rejection' });
 });
-`
+`,
+  to: OBSERVE_WORKER_REJECTIONS,
+}
 
 // Safari added class static initialization blocks in 16.4. The background
 // runtime uses them for simple assignments that can be expressed as fields.
@@ -153,6 +208,54 @@ const LYNX_CORE_STATIC_FIELDS = [
   ['_$loadScriptCache', '{}'],
 ]
 
+// @lynx-js/lynx-core 0.1.4: src/util/cachedFunctionProxy.ts. The bundled
+// constructor folds cache initialization into the for-in expression. Keep
+// each step distinct in diagnostics and preserve the original exception.
+const OBSERVED_CACHED_FUNCTION_PROXY = `class CachedFunctionProxy {
+  constructor(target) {
+    let phase = 'initialize';
+    let key;
+    try {
+      this._cachedFunctions = {};
+      phase = 'enumerate';
+      for (const property in target) {
+        phase = 'define';
+        key = property;
+        Object.defineProperty(this, property, {
+          get() {
+            try {
+              if (this._cachedFunctions[property]) return this._cachedFunctions[property];
+              const value = target[property];
+              if (typeof value === 'function') this._cachedFunctions[property] = value;
+              return value;
+            } catch (error) {
+              reportSongloftProxyError('read', property);
+              throw error;
+            }
+          },
+        });
+        phase = 'enumerate';
+        key = undefined;
+      }
+    } catch (error) {
+      reportSongloftProxyError(phase, key);
+      throw error;
+    }
+  }
+  static create(target) {
+    return new CachedFunctionProxy(target);
+  }
+};
+function reportSongloftProxyError(phase, key) {
+  try {
+    self.postMessage({
+      songloftStartup: 'background-worker-proxy-error',
+      error: { phase, key: /^[\\w$]{1,64}$/.test(key ?? '') ? key : undefined },
+    });
+  } catch { /* diagnostics must not replace the original exception */ }
+}
+`
+
 /** A single minified-bundle replacement. `marker` is the patched form. */
 const REPLACEMENTS = [
   ...LYNX_CORE_STATIC_FIELDS.map(([name, value]) => ({
@@ -162,20 +265,29 @@ const REPLACEMENTS = [
     newText: `static ${name}=${value};`,
   })),
   {
+    file: join(WEB_CORE_JS, 'async', 'lynx-core-chunk.js'),
+    marker: 'function reportSongloftProxyError(',
+    oldText: 'class r{constructor(e){for(let t in this._cachedFunctions={},e)Object.defineProperty(this,t,{get(){if(this._cachedFunctions[t])return this._cachedFunctions[t];let s=e[t];return"function"==typeof s&&(this._cachedFunctions[t]=s),s}})}static create(e){return new r(e)}};',
+    newText: OBSERVED_CACHED_FUNCTION_PROXY,
+  },
+  {
     file: join(WEB_CORE_JS, 'client.js'),
-    marker: 'startObservedSongloftWorker',
+    marker: 'function report(code, url, status, error)',
+    previous: PREVIOUS_WORKER_OBSERVER,
     oldText: 'new Worker(new URL(r.p+r.u("d"),r.b),Object.assign({},{type:"module"},{type:"module"}))',
     newText: `(${START_OBSERVED_WORKER})(new URL(r.p+r.u("d"),r.b), { type: 'module' }, 'bundle-worker')`,
   },
   {
     file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
-    marker: 'startObservedSongloftWorker',
+    marker: 'function report(code, url, status, error)',
+    previous: PREVIOUS_WORKER_OBSERVER,
     oldText: 'new Worker(new URL(n.p+n.u("t"),n.b),Object.assign({},{type:"module",name:"lynx-bg"},{type:"module"}))',
     newText: `(${START_OBSERVED_WORKER})(new URL(n.p+n.u("t"),n.b), { type: 'module', name: 'lynx-bg' }, 'background-worker')`,
   },
   {
     file: join(WEB_CORE_JS, 'async', 'web-core-template-loader-thread.js'),
-    marker: 'songloftStartup',
+    marker: 'error: readError(event.reason)',
+    previous: PREVIOUS_REJECTION_OBSERVER,
     oldText: 'var b=u("C");await b;',
     newText: `${OBSERVE_WORKER_REJECTIONS}var b=u("C");await b;`,
   },
@@ -208,7 +320,8 @@ const REPLACEMENTS = [
   },
   {
     file: join(WEB_CORE_JS, 'async', 'web-core-worker-chunk.js'),
-    marker: "'background-worker-ready'",
+    marker: 'error: readError(event.reason)',
+    previous: PREVIOUS_REJECTION_OBSERVER,
     oldText: 'i("Tw");',
     newText: `${OBSERVE_WORKER_REJECTIONS}i("Tw");
 self.postMessage({ songloftStartup: 'background-worker-ready' });`,
@@ -255,6 +368,15 @@ self.postMessage({ songloftStartup: 'background-worker-ready' });`,
     marker: 'A=a??s;A&&s&&(',
     oldText: 'A=a??s;A&&(',
     newText: 'A=a??s;A&&s&&(',
+  },
+  {
+    // Older WebKit drops the whole overflow shorthand when it contains clip.
+    // Keep a scrollable axis on the list host so its content can inherit it.
+    file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
+    marker: 'x-list{overflow:hidden scroll!important;overflow:clip scroll!important}',
+    oldText: 'x-list{overflow:clip scroll!important}x-list[scroll-orientation=horizontal]{overflow:scroll clip!important}',
+    newText: 'x-list{overflow:hidden scroll!important;overflow:clip scroll!important}'
+      + 'x-list[scroll-orientation=horizontal]{overflow:scroll hidden!important;overflow:scroll clip!important}',
   },
   {
     // Fix 3a, on web-core-main-chunk.js: x-input placeholder colour.
@@ -312,10 +434,39 @@ self.postMessage({ songloftStartup: 'background-worker-ready' });`,
     oldText: 'this.boundingClientRectService.dispose(),this.intersectionObserverService.dispose(),await this.backgroundThread',
     newText: 'this.stopWatchingSongloftLayoutStyles?.(),this.boundingClientRectService.dispose(),this.intersectionObserverService.dispose(),await this.backgroundThread',
   },
+  {
+    // Older browsers ignore @property. Reset --flex on every element just like
+    // the longhands, so a parent's shorthand cannot override a child's sizing.
+    file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
+    marker: '--align-self:auto;--flex:initial}',
+    oldText: '--align-self:auto}[lynx-computed-display=linear]',
+    newText: '--align-self:auto;--flex:initial}[lynx-computed-display=linear]',
+  },
+  {
+    // The main chunk also carries an expanded copy of the compatibility CSS.
+    file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
+    marker: String.raw`--align-self: auto;\n    --flex: initial;`,
+    oldText: String.raw`--align-self: auto;\n  }\n\n  [lynx-computed-display="linear"]`,
+    newText: String.raw`--align-self: auto;\n    --flex: initial;\n  }\n\n  [lynx-computed-display="linear"]`,
+  },
+  {
+    // WebKit #218923: with a delegated click listener on the shadow root,
+    // older WebKit can discard a tap because the shadow root has no renderer.
+    // Register a passive listener on the rendered page. Web Core still
+    // dispatches the browser's click through its normal event delegation.
+    file: join(WEB_CORE_JS, 'async', 'web-core-main-chunk.js'),
+    marker: 'function allowSongloftPageClick()',
+    oldText: 'return n[o.Fd]=y.create_element_common(0,n,new WeakRef(n),t,e)',
+    newText: `if (!('adoptedStyleSheets' in ShadowRoot.prototype)) {
+      n.addEventListener('click', function allowSongloftPageClick() {}, { passive: true });
+    }
+    return n[o.Fd]=y.create_element_common(0,n,new WeakRef(n),t,e)`,
+  },
 ]
 
 let failures = 0
-for (const { file, marker, oldText, newText } of REPLACEMENTS) {
+patchWebElementDecorators()
+for (const { file, marker, oldText, newText, previous } of REPLACEMENTS) {
   const filePath = join(webCoreDir, file)
   if (!existsSync(filePath)) {
     console.log(`[patch-web-core-client] ${file} not found, skipping`)
@@ -326,14 +477,16 @@ for (const { file, marker, oldText, newText } of REPLACEMENTS) {
     console.log(`[patch-web-core-client] ${file}: already patched`)
     continue
   }
-  if (!content.includes(oldText)) {
+  let patched = previous ? content.replace(previous.from, () => previous.to) : content
+  if (patched === content) patched = content.replace(oldText, () => newText)
+  if (patched === content) {
     // A web-core upgrade renamed the minified identifiers: fail loudly rather
     // than ship the unpatched bundle and let the bug resurface at runtime.
     console.error(`[patch-web-core-client] Unexpected: pattern not found in ${file}`)
     failures++
     continue
   }
-  writeFileSync(filePath, content.replace(oldText, newText))
+  writeFileSync(filePath, patched)
   console.log(`[patch-web-core-client] ${file}: patched`)
 }
 

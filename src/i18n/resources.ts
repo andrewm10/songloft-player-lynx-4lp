@@ -254,6 +254,7 @@ export const en = {
   },
   home: {
     greetingNight: 'Good night',
+    refreshFailed: 'Refresh failed. Showing the previous data.',
     locatePlayingPlaylist: 'Locate playing playlist',
     showFavorites: 'Show Favorites on home',
     showFavoritesDesc: 'Only controls the home card. Library access, songs and favorites stay available. Saved on this device for this server and account.',
@@ -438,6 +439,8 @@ export const en = {
     removeSongTitle: 'Remove from playlist',
     removeSongMessage: 'Remove this song from the playlist?',
     removeSongsMessage: 'Remove the selected songs from the playlist?',
+    removeSongsDone: 'Removed {{count}} song(s)',
+    removeSongsFailed: 'Failed to remove {{count}} song(s). Please try again.',
     sortPlaylists: 'Reorder playlists',
     sortSongs: 'Reorder',
     doneSorting: 'Done',
@@ -788,6 +791,9 @@ export const en = {
     author: 'Author: {{author}}',
     openHomepage: 'Open Homepage',
     keepAlive: 'Keep Running',
+    pinToPlayerMenu: 'Pin to Player Menu',
+    playerMenuPinned: 'Pinned to the player menu',
+    playerMenuUnpinned: 'Removed from the player menu',
     keepData: 'Keep plugin data',
     keepDataHint: 'Keep file storage data for easy reinstallation later',
     // Update flow, mirroring the Flutter `jsplugin*` arb entries.
@@ -1601,6 +1607,7 @@ export const zh: TranslationTree = {
   },
   home: {
     greetingNight: '晚安',
+    refreshFailed: '刷新失败，当前显示的仍是上次的数据',
     locatePlayingPlaylist: '定位到正在播放的歌单',
     showFavorites: '在首页显示收藏',
     showFavoritesDesc: '仅控制首页卡片，曲库入口、歌曲和收藏功能照常可用。按服务器和账号保存在本机。',
@@ -1784,6 +1791,8 @@ export const zh: TranslationTree = {
     removeSongTitle: '从歌单移除',
     removeSongMessage: '确定从该歌单移除这首歌曲？',
     removeSongsMessage: '确定从该歌单移除所选歌曲？',
+    removeSongsDone: '已移除 {{count}} 首歌曲',
+    removeSongsFailed: '有 {{count}} 首歌曲移除失败，请重试',
     sortPlaylists: '排序歌单',
     sortSongs: '排序',
     doneSorting: '完成',
@@ -2126,6 +2135,9 @@ export const zh: TranslationTree = {
     author: '作者: {{author}}',
     openHomepage: '打开主页',
     keepAlive: '常驻运行',
+    pinToPlayerMenu: '固定到播放菜单',
+    playerMenuPinned: '已固定到播放菜单',
+    playerMenuUnpinned: '已从播放菜单移除',
     keepData: '保留插件数据',
     keepDataHint: '保留文件存储数据，方便日后重装',
     // 更新流程，文案对齐 Flutter 的 jsplugin* 词条。

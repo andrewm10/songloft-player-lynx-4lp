@@ -1,5 +1,223 @@
 # 进展与交接（PROGRESS）
 
+<a id="lynx-pr25-follow-up"></a>
+
+## 2026-12-03 · PR #25 审核补修 / PR #25 review follow-up
+
+PR #25 合并于 `00532ecf`。合并版复现了六处问题。逐字歌词编辑写回时剥掉时间标签，插件开关把 `{ plugins }` 当数组，批量缓存目的页覆盖返回来源，音质切换在旧宿主等待不存在的回执，批量移除在缺少 `Promise.allSettled` 时发出请求后抛错，旧的搜索联想结果可覆盖新可见性筛选。后续工作树保留歌词格式与播放顺序、按单项回滚插件状态、把来源写入导航状态、在重载前探测宿主能力、仅保留失败的删除项，并把联想缓存按可见性筛选隔离。 [PR #25](https://github.com/songloft-org/songloft-player-lynx/pull/25)
+
+PR #25 merged at `00532ecf`. The merged code stripped timing tags when saving karaoke lyrics, treated the plugin list object as an array, overwrote the cache-task return route, waited for unsupported audio-source callbacks on older hosts, threw after starting bulk removals on runtimes without `Promise.allSettled`, and could show late suggestions from a previous visibility filter. The follow-up preserves lyric format and playback order, rolls back individual plugin changes, records the return origin in navigation state, probes the host before reloading, keeps failed removals selected, and scopes suggestion caches to the active visibility filter.
+
+验证 / Verification (Linux x86_64, Node 22.17.1, Lynx base `00532ecf3848919baf8739f9b6b2ff0e1fc67c5c`, local source diff SHA-256 `7edd8d94e292216502bd549e43cee7e2b13d20086dc7af22759b8161ccdcad6f`). The pre-fix probes exercised real parser, mutation, player-store, mounted navigation, and suggestion paths and reproduced the five failures. Running the original removal handler with `Promise.allSettled` unavailable started both mocked deletions and then threw before reporting a result. The follow-up passed `pnpm exec tsc -b`, a Lynx/Web dual build, and all 4,026 tests in `pnpm test`. Docker Chrome opened the packaged embedded build against a fixture server, clicked Disable with a previously fetched plugin list, observed the optimistic disabled state while the request was held, and observed the enabled state after an HTTP 500 response. A physical device was not used.
+
+提交前复审确认歌词 PUT 会替换整份歌词。编辑主歌词时一起提交已有的备用逐字字段，没有同步时间的歌词不触发写入。两项页面回归在第一次补修上均复现了问题。复审源码差异 SHA-256 为 `f20dd7ccdfe084afcf2dd751893bb8e62b730d37c08bf0dda57104667c11e701`。
+
+The pre-commit review confirmed that the lyric PUT replaces the entire payload. Editing the main lyric carries the alternate karaoke field along, and untimed lyrics cannot trigger a write. Both page regressions reproduced the problem against the first follow-up. The reviewed source diff SHA-256 is `f20dd7ccdfe084afcf2dd751893bb8e62b730d37c08bf0dda57104667c11e701`. Type checking, the Lynx/Web build, and all 4,028 Vitest tests passed. Docker Chrome saved the main lyric against a fixture server and sent the adjusted alternate timing and translation in the same PUT.
+
+<a id="lynx-plugin-effects-pr24"></a>
+
+## 2026-12-03 · 插件音效与固定入口 / Plugin effects and player shortcut
+
+PR #24 合并至 Lynx `1a4d376a`。本地补修把首次借用限定在宿主播放时，同一次会话里的切歌和暂停保留已应用音效。播放器菜单打开带有返回按钮的插件页，关闭插件回播放器，再关闭播放器回原内容。固定偏好在初始读取与用户操作重叠时保留最新选择，并按顺序持久化。Android 宿主与插件的 EQ 写入共用静音窗口，渐变按原始播放器增益恢复。迷你播放条测试使用实际应用所需的查询上下文。 [PR #24](https://github.com/songloft-org/songloft-player-lynx/pull/24)
+
+PR #24 merged at Lynx commit `1a4d376a`. The local follow-up requires active host playback to start a borrowed session. Track changes and pauses keep existing effects within the session. The player's shortcut opens the plugin with a back control. Closing the plugin returns to the player, and closing the player returns to the original content. The pin keeps the newest user choice when it races the initial read, and writes are persisted in order. Android host and plugin EQ writes share a silent interval and restore the original player gain. The mini-player tests provide the application's query context. [PR #24](https://github.com/songloft-org/songloft-player-lynx/pull/24)
+
+验证 / Verification (Linux x86_64, Node 22.17.1, JDK 21, Lynx base `1a4d376a334e1427addb7d3716d778ea72b42983`, local code diff SHA-256 `087b0408f47f6211d6d55f141840d7b1b8f9367946792d18508ba1c0ddc5ef9d`). `pnpm exec tsc -b`, `pnpm run build` (Lynx and Web), and `pnpm test` (4,007 tests) passed. Seven regression checks failed as expected against the merged baseline. Docker Chrome drove the embedded Web build against a fixture server. It clicked the mini player, opened the pinned plugin from the full player's overflow menu, observed the plugin's successful HTTP response, returned to the full player, and closed it back to Home. A JVM probe with a fake player and handler ran the engine's ramp code and verified restoration after rapid updates, an effect write failure, pausing, and replacing the player. Android Gradle `assembleDebug testDebugUnitTest` produced a debug APK and passed all 69 tests, using checksum-verified Maven artifacts in the isolated build directory. Android listening on a physical device: Not run. The merged baseline CI reproduced the 10 mini-player failures. [CI run](https://github.com/songloft-org/songloft-player-lynx/actions/runs/47109676371/job/144264755261)
+
+<a id="issue-601-web-list-overflow"></a>
+
+## 2026-12-03 · #601 Web 虚拟列表滚动回退 / Web virtual-list overflow fallback
+
+iOS 15.4 Safari 的两轮真机数据中，曲库滚动节点高 440px，内容高 1382px，`overflow-y` 为 `visible`，两次滑动偏移均为 `0 → 0`。Web Core 0.26.9 发布包将纵向 `x-list` 的两轴溢出合并为 `overflow: clip scroll`，而内层 `::part(content)` 使用 `overflow: inherit`。旧浏览器会丢弃包含不支持值的整条简写。发布包补丁在原声明前加 `overflow: hidden scroll`，同时给横向列表加 `overflow: scroll hidden`。[真机原始日志](https://github.com/songloft-org/songloft/issues/601#issuecomment-7364155113)
+
+In both iOS 15.4 Safari reports, the Library scroller had a 440px viewport, 1382px of content, `overflow-y: visible`, and a `0 → 0` offset after swiping. The Web Core 0.26.9 production bundle combines the vertical `x-list` axes into `overflow: clip scroll`, and `::part(content)` inherits the host's overflow. Older browsers drop the entire shorthand when it contains an unsupported value. The production patch adds `overflow: hidden scroll` before the original value and `overflow: scroll hidden` for horizontal lists. [Raw device reports](https://github.com/songloft-org/songloft/issues/601#issuecomment-7364155113)
+
+验证 / Verification (Linux x86_64, Node 22.17.1, Lynx base `3ab92ac4d7aaad9ae47e36bcf37fac59eb8f9699`, parent base `dd0bfa3cc17e8ecdc4934ccd7631ed41d8c66f56`, uncommitted code diff SHA-256 `e76c13858ecd5232aeb2bc9ec961207d71eac2fc9daf7aa8b50150e388cb20b4`). Both new assertions failed against the old production asset. The patch ran twice, followed by `tsc -b`, `rspeedy build` (Lynx and Web), `copy-bundle-web.mjs` in standalone and embedded modes, 3,995 Vitest tests and 95 release checks. Docker Chrome 121 at 390 × 690 over HTTPS scrolled both outputs with touch and fetched the next song page (`offset=20`, HTTP 200). Removing the two preferred declarations for the list in a browser fixture also left the candidate scrollable and loading the next page. The original iPhone and iOS 16/17 Safari retests remain pending.
+
+更早的 Linux WPE WebKit 15.4 构建（Playwright revision 1596）对 `CSS.supports('overflow', 'clip scroll')` 返回 `false`。打开未经改写的构建产物并使用实际注册的 `x-list`，旧版宿主和内层都是 `visible`，两轴偏移均为 `0 → 0`。候选独立版和内嵌版的滚动轴均为 `scroll`，偏移可设为 100px。两版的禁用滚动样式仍为 `hidden`。
+
+The earlier Linux WPE WebKit 15.4 build (Playwright revision 1596) returned `false` for `CSS.supports('overflow', 'clip scroll')`. With unmodified build outputs and the registered `x-list`, the baseline host and inner scroller both reported `visible`, and both axes stayed at `0 → 0`. In the standalone and embedded candidates, both scrolling axes reported `scroll` and accepted a 100px offset. Disabled scrolling still computed to `hidden` in both packages.
+
+Linux WPE WebKit 15.4（Playwright revision 1616）实际支持 `overflow: clip`。在实际 Web Core 注册的 `x-list` 上验证两轴及 `enable-scroll="false"` 的样式后，再在夹具中删除两条含 `clip` 的列表声明。删除后旧版两个滚动偏移均保持 0，候选独立版和内嵌版均可从 0 移到 100px。该 WPE 夹具的完整登录重试卡在输入动作，曲库分页由上面的 Chrome 验证覆盖。
+
+Linux WPE WebKit 15.4 (Playwright revision 1616) supports `overflow: clip`. The probe used Web Core's registered `x-list` and checked both axes and `enable-scroll="false"`. With the two list declarations containing `clip` removed in the fixture, both baseline offsets stayed at zero. Both candidate packages moved from 0 to 100px. A full WPE login retry timed out during input. The Chrome run above covered Library pagination.
+
+<a id="issue-601-web-library-scroll"></a>
+
+## 2026-12-02 · #601 曲库滚动诊断 / Library scroll diagnostics
+
+报告人在 iOS 15.4 Safari 上确认 `9471356` 恢复曲库按钮，歌曲列表仍无法上下滑动。Lynx Web 的 `x-list` 将滚动偏移和滚动范围转发到 shadow root 内的 `[part="content"]`，首页使用直接滚动的 `scroll-view`。在 `?startup-diagnostics=1` 中分别保留两个页面最近的一次纵向滑动。报告包含容器尺寸、滚动范围、`--flex`、`overflow-y`、`touch-action`、手势位移和前后滚动偏移。打开诊断后可先滑首页再滑曲库，然后一次复制两组数据。[真机跟进](https://github.com/songloft-org/songloft/issues/601#issuecomment-7341530439)
+
+The reporter confirmed that `9471356` restored Library taps on iOS 15.4 Safari. The song list still would not scroll. Lynx Web's `x-list` delegates scroll offsets and range to `[part="content"]` inside its shadow root. Home uses the `scroll-view` directly. With `?startup-diagnostics=1`, the host remembers the latest vertical swipe on each page. The report includes viewport dimensions, scroll range, `--flex`, `overflow-y`, `touch-action`, finger travel, and scroll offsets before and after the gesture. Swipe on Home and then in Library before copying both measurements together. [Device follow-up](https://github.com/songloft-org/songloft/issues/601#issuecomment-7341530439)
+
+Docker Chrome 121.0.6167.85 在 390 × 616 HTTPS 移动视口上连临时 Go 后端及 65 首测试曲目。内嵌 CI 基线 `9471356` 及独立、内嵌候选均能滑动虚拟列表并获取下一页（offset=20，HTTP 200）。候选报告中的曲库内层 `clientHeight=381`、`scrollHeight=2682` 与浏览器读数相符。给曲库内层临时设置 `touch-action: none` 后，可信滑动仍记录手指位移，滚动范围保持，偏移为 `0 → 0`。原 iPhone 的故障原因待取证。[内嵌基线 CI 产物](https://github.com/songloft-org/songloft/actions/runs/46829195537/artifacts/15580070452)
+
+Docker Chrome 121.0.6167.85 used a 390 × 616 HTTPS mobile viewport, a temporary Go backend, and 65 fixture tracks. The embedded `9471356` CI baseline and both candidate packages scrolled the virtual list and fetched the next page (offset=20, HTTP 200). The candidate report matched the browser's inner scroller measurements of `clientHeight=381` and `scrollHeight=2682`. Forcing `touch-action: none` on that node preserved the overflow, captured a trusted swipe, and reported `0 → 0` movement. The original iPhone's cause remains unverified. [Embedded baseline CI artifact](https://github.com/songloft-org/songloft/actions/runs/46829195537/artifacts/15580070452)
+
+Linux WPE WebKit 15.4（Playwright 1.20.2，revision 1616）在 360 × 616 HTTPS 移动视口上，用 WPE 注入的可信触摸完成内嵌候选两页的取证。该夹具的首页和曲库均未产生滚动偏移，CI 基线在同夹具也表现相同。候选仍可复制两组报告，曲库内层为 `clientHeight=398`、`scrollHeight=1382`、`scrollTop: 0 → 0`。
+
+Linux WPE WebKit 15.4 (Playwright 1.20.2, revision 1616) captured trusted touch input injected through WPE on both pages of the embedded candidate in a 360 × 616 HTTPS mobile viewport. In this fixture, both Home and Library stayed at the same offset on the CI baseline and on the candidate. The candidate copied both reports, with the inner Library scroller showing `clientHeight=398`, `scrollHeight=1382`, and `scrollTop: 0 → 0`.
+
+验证基线 / verification baseline: Lynx `b4b2bac3536d4d491aff9d3696cb3c5513c7aa55`, Songloft `138c8862a2156798d32f5cc9d186affad3090f1d`, Linux x86_64, Node 22.17.1. Source and test diff SHA-256 `10cca52ad4b11ad16c93d757f0b1f15b656fec0b148b3a856c3fe72c66b951ec`. The new host regression failed against the baseline HTML and passed on the candidate. TypeScript, dual Lynx/Web builds, 3,990 Vitest tests, and 95 release checks passed. A follow-up WPE run timed out waiting for the baseline login request. Standalone on WPE and physical iOS 15.4/16/17 retests: Not run.
+
+同日补验：报告未识别到列表手势时，复制也会读取当前已挂载的滚动容器。回归覆盖无手势时的尺寸、手势结束后更新的偏移，以及列表有溢出但手势被取消时的 `0 → 0`，包括起手和首次仅移动 4px 的取消。隔离副本移除无手势的尺寸采集，或延迟到位移达阈值才检查事件，相关断言均失败。Docker Chrome 121.0.6167.85 在独立版及内嵌版用真实触摸验证三种状态。未滑动时报告曲库内层为 `381 / 1382`，临时阻止触摸时报告事件被取消且偏移为 `0 → 0`，恢复后两版分别滚动到 350px 和 236px，并取得下一页 HTTP 200。候选源码和测试差异 SHA-256 为 `763c330cc1e7c5b0b16102d7edb74957b40ea7960ef24608b55bdd63c5911829`，基线和环境同上。
+
+Same-day follow-up: Copy reads a mounted scroller even when no swipe was observed on it. The regression covers dimensions without a swipe, offsets that update after touchend, and `0 → 0` when a gesture is prevented despite available scroll range. It also covers cancellation at touchstart and on the first 4px move. Removing the no-swipe dimensions or delaying the cancellation check until the movement threshold failed the corresponding assertions in isolated copies. Docker Chrome 121.0.6167.85 exercised all three states with trusted touch input on standalone and embedded builds. The Library scroller reported `381 / 1382` before the swipe, canceled events and `0 → 0` when blocked, and movement to 350px and 236px respectively with HTTP 200 for the next page after panning was restored. The updated source and test diff SHA-256 was `763c330cc1e7c5b0b16102d7edb74957b40ea7960ef24608b55bdd63c5911829` on the same baseline and environment.
+
+最终候选 / final candidate: `tsc -b`, `rspeedy build` (Lynx and Web), `vitest run --maxWorkers 7` (3,990 tests), and all 95 release checks passed. The updated diagnostics were verified in Chrome over HTTPS. Updated build on WPE and physical iOS devices: Not run.
+
+<a id="issue-601-web-page-touch"></a>
+
+## 2026-12-02 · #601 旧 WebKit 页面触摸 / Touch on older WebKit
+
+Linux WPE WebKit 15.4（Playwright 1.20.2，revision 1616）在 360 × 616 的 HTTPS 移动视口上复现底栏与曲库分类触摸无效。普通访问模式下，正确元素收到可信的 `pointerdown`、`touchstart`、`pointerup` 和 `touchend`，但没有 `click`。同一坐标的鼠标点击正常。Web Core 仍在 ShadowRoot 上委托事件。补丁在引擎创建实际页面节点时添加被动监听，之后浏览器触摸派发了正常的 `click`。首屏出现后的诊断面板也默认收起，避免遮挡曲库分类和其他页面控件。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7336611521) · [WebKit #218923](https://bugs.webkit.org/show_bug.cgi?id=218923)
+
+Linux WPE WebKit 15.4 (Playwright 1.20.2, revision 1616) reproduced ignored taps on bottom navigation and Library filters at 360 × 616 over HTTPS. On a regular visit, the intended targets received trusted `pointerdown`, `touchstart`, `pointerup`, and `touchend` events. A tap produced no `click`, while a mouse click at the same coordinates worked. Web Core delegates events on the ShadowRoot. Adding a passive listener when the engine creates the rendered page restored browser-generated clicks. The diagnostic panel also collapses after first content so controls underneath it can receive input. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7336611521) · [WebKit #218923](https://bugs.webkit.org/show_bug.cgi?id=218923)
+
+使用临时 Go 后端及 65 首本地曲目，在 WPE WebKit 15.4 和 Docker Chrome 121.0.6167.85 实测独立版与内嵌 Web 产物。两种浏览器都完成触摸登录、曲库 18 个视图切换、排序、选择、添加页切换与返回、播放全部、迷你播放器进入全屏播放器、首页打开歌单及设置子页导航。播放请求返回 200 或 206。WPE 原生触摸滑动在候选两种包上使曲库列表偏移达到 384px，并取得下一页 HTTP 200。基线在用鼠标打开曲库后也能滑动到 216px，因此真机报告的滚动故障尚未复现。真机 iOS 15.4、iOS 16/17、已安装插件及依赖特定媒体或外部设备的入口为 Not run。
+
+Both standalone and embedded Web outputs ran against a temporary Go backend with 65 local tracks in WPE WebKit 15.4 and Docker Chrome 121.0.6167.85. Touch sign-in, all 18 Library views, sort, selection, Add and its radio tab, Play All, opening the full player and a Home playlist, and settings navigation worked in both browsers. The audio endpoint returned HTTP 200 or 206. Native WPE touch movement scrolled both candidate lists to 384px and fetched the next page with HTTP 200. The baseline also scrolled to 216px after opening Library with a mouse, so the device's scrolling failure remains unreproduced. Not run on iOS 15.4/16/17 devices, with installed plugins, or for routes that require specific media or external devices.
+
+验证基线 / verification baseline: Lynx `ae8b82e7`, Songloft `cf5c241`, Linux x86_64, Node 22.17.1. Source and test diff SHA-256 `3a662d29d992881d03b9ca1e941e0315a517cb19b296d1028fbadee4ae36c67f`. TypeScript, production Lynx/Web builds, 3,987 Vitest tests, a rerun of all 22 host tests, and 95 release tests passed. The new panel and packaged runtime assertions failed on the baseline. Both candidate packages shipped Web Core main chunk SHA-256 `6477979ab5771f182435f3ebfacf3b9b77fc5bdf877ab85870ff424c324e443e`.
+
+<a id="issue-601-web-home-flex"></a>
+
+## 2026-12-02 · #601 旧 WebKit 首页布局 / Home layout on older WebKit
+
+iOS 15.4 Safari 真机确认 Lynx `0fb94cfe` / 主仓库 `7b5e8c7` 已恢复登录，随后报告首页留白、卡片裁切和底栏层叠。Linux x86_64 上用 WPE WebKit 15.4（Playwright 1.20.2，revision 1616）打开同次 CI 的内嵌 Web 产物，在 HTTPS 子路径和 360 × 616 CSS 像素视口复现。应用样式表的 1,631 条规则均已加载。浏览器忽略 `@property`，旧引擎的兼容样式重置了 flex 长写属性，却让子元素继承祖先的 `--flex: 1`。补丁在运行时兼容样式的两种输出中逐元素重置该简写，显式声明的子元素样式仍按级联生效。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7334302997) · [CI 内嵌 Web 产物](https://github.com/songloft-org/songloft/actions/runs/46791418348/artifacts/15562540748)
+
+The iOS 15.4 Safari device confirmed that Lynx `0fb94cfe` and parent `7b5e8c7` restored sign-in, then reported excessive spacing, clipped cards and content under the bottom bar. Linux x86_64 WPE WebKit 15.4 (Playwright 1.20.2, revision 1616) reproduced the layout at a 360 × 616 CSS-pixel viewport on the embedded CI build over an HTTPS subpath. The app stylesheet loaded all 1,631 rules. The engine ignored `@property`, and the compatibility stylesheet reset the flex longhands while letting children inherit `--flex: 1` from ancestors. Both forms of the compatibility stylesheet now reset the shorthand per element. Explicit declarations still follow the cascade. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7334302997) · [Embedded CI artifact](https://github.com/songloft-org/songloft/actions/runs/46791418348/artifacts/15562540748)
+
+独立和内嵌候选上，WebKit 首页顶栏从 322px 降到 74px，歌单滚动区从 105px 恢复到 168px，120px 封面下的标题完整可见。两种产物都实测横向滚动到 130px，纵向滚到底后曲库统计距底栏 40px。恢复临时扫描曲目的暂停队列时，内容底部的留白增至 176px，滚到底后统计区仍在迷你播放器上方。Docker Chrome 121.0.6167.85 的同尺寸两种产物也通过。浏览器用临时后端的真实登录 API 建立会话。Linux WPE 的本地 EGL 无法初始化，测试以软件渲染和实心底栏验证几何。iPhone 真机、新一轮登录触屏及报告中的启动耗时为 Not run。
+
+On both candidate builds, the WebKit topbar shrank from 322px to 74px and the playlist strip recovered from 105px to 168px, revealing the title below the 120px cover. The strip scrolled horizontally to 130px, and the library stats cleared the bar by 40px at the bottom of vertical scrolling. Restoring a paused queue with a scanned test track raised the content's bottom padding to 176px. The stats remained above the mini player after scrolling to the end. Docker Chrome 121.0.6167.85 passed the same layout checks in both builds. Browser sessions used the real login API on a temporary backend. Linux WPE could not initialize EGL locally, so the layout checks used software rendering and a solid bottom bar. Not run on a physical iPhone, and this batch did not verify touch sign-in or the reported startup delay.
+
+独立版在 Linux WebKit 中用鼠标点开歌单，在 Docker Chrome 中用触摸点开歌单，两次详情请求均返回 HTTP 200。
+
+Opening a playlist in the standalone build returned HTTP 200 for its details request. Linux WebKit used a mouse click, and Docker Chrome used touch.
+
+本地候选基于 Lynx `5c0bdb9f`、主仓库 `dcfd28b`，Node 22.17.1。旧打包脚本产物上的新增断言按预期失败，应用补丁后 `pnpm exec tsc -b`、`pnpm run build`（Lynx / Web）、`pnpm test --maxWorkers=4`（3,987 项）和 `pnpm run test:release`（95 项）通过。两个候选包的 `web-core-main-chunk.js` SHA-256 均为 `3d8145f905350718f03823172e653fb91957fd55cffbb35ead3e4976e8b01162`。
+
+The local candidate used Lynx `5c0bdb9f`, parent `dcfd28b`, and Node 22.17.1. The new package assertion failed with the old patch script. After applying the fix, TypeScript, the dual Lynx/Web build, all 3,987 Vitest tests and all 95 release tests passed. Both candidate builds shipped the same `web-core-main-chunk.js` SHA-256 shown above.
+
+<a id="mobile-html-plugin-player"></a>
+
+## 2026-12-02 · 从歌词页返回 HTML 插件 Tab / Returning to an HTML plugin tab from lyrics
+
+在 Lynx 客户端 `032b43bd`，底栏切换保留 WebView，但进入全屏播放器会卸载其所在的 Shell。[iOS 跟进反馈](https://github.com/songloft-org/songloft-player-lynx/issues/23#issuecomment-7334236485)
+
+播放器及其子页现在与插件 Tab 共用布局路由。仅当已访问的移动 HTML Tab 仍需要保留时，全屏页旁边才会挂载隐藏的导航布局。关闭和系统返回仍使用原有来源页记录，登录页及离线设备缓存页位于此布局之外。
+
+The reporter confirmed tab switching on iOS at `032b43bd`. Opening the full-screen player still unmounted the layout that owned the WebView. The player and its subpages now share a layout route with plugin tabs. A visited mobile HTML tab keeps its hidden navigation layout mounted beside the full-screen page. Closing the player uses the recorded source page. Login and offline device cache remain outside this layout.
+
+Android 14 x86_64 模拟器验证了实际点击。测试插件每次请求 HTML 都分配新文档编号，响应使用 `Cache-Control: no-store`。第一次修正虽能保留原文档，打开播放器时仍会额外请求一个文档。最终版使用 Outlet 已匹配的页面决定 WebView 归属。点迷你播放器、滑到歌词页再点关闭，以及使用系统返回键，均回到 `/plugin/verify?tab=true`。三次往返始终命中文档 2，点击计数从 1 递增到 4，滚动位置保持在 136 CSS 像素，期间新增 HTML 请求为零。
+
+On an Android 14 x86_64 emulator, the fixture assigned a document ID to each uncached HTML request. An intermediate change preserved the original document but made an extra request on opening the player. The final build uses the outlet's committed match for frame ownership. Tapping the mini-player, swiping to lyrics and tapping Close, as well as using system Back, returned to the original plugin tab. Across three round-trips the touch counter advanced from 1 to 4 in document 2 at a scroll offset of 136 CSS pixels. No additional HTML document was requested.
+
+Linux x86_64，Node 22.17.1。基线 `032b43bd` 上新增的路由和组件回归均按预期失败。源码与测试的 `git diff -- src` SHA-256 为 `408aae4750cd18e08cbee1a45944f330af5f2b6d1e84b1a170759a8b18adbfe9`。最终 `pnpm exec tsc -b`、`pnpm run build`（Lynx/Web）及 `pnpm test --maxWorkers=4`（381 个文件、3,987 项）通过。设备验证使用本次测试 bundle 和已有 Debug 宿主，回读 APK 的 SHA-256 为 `8a80a6aa6dd32db3d022de740d6044b7313736da0ee69ad8bcfca1165ce46c19`。模拟器宿主进程曾崩溃，最终实测使用 swangle 重新启动完成。Not run：iOS、HarmonyOS 设备。
+
+Both route and component regressions failed against the baseline. The source diff and installed debug APK are identified above. The type check, production Lynx/Web build and all 3,987 tests passed. After emulator process crashes, the device run completed using the swangle renderer. Device checks on iOS and HarmonyOS remain outstanding.
+
+<a id="mobile-html-plugin-tabs"></a>
+
+## 2026-12-02 · 原生 HTML 插件 Tab / Mobile HTML plugin tabs
+
+[songloft-org/songloft-player-lynx#23](https://github.com/songloft-org/songloft-player-lynx/issues/23)。基于 `0fb94cfe` 的工作树将已访问且仍在导航中的 HTML 插件 Tab 交给 Shell 管理。首页网格使用独立的普通页面。离开 Shell、移出导航、释放插件或更换插件版本都会清理实例。首次加载失败可以重试。
+
+The working tree based on `0fb94cfe` retains visited mobile HTML plugin tabs while they remain configured in the navigation shell. The home grid opens an independent document. Removing a tab, releasing or updating a plugin, or leaving the shell disposes the retained instance. A failed initial load can retry.
+
+Android 14 x86_64 模拟器开启“减少透明度”，使用已有 Debug 宿主和本次测试 bundle。安装包与设备 APK 的 SHA-256 均为 `dde3b2b8c4aee71d9f085b468665d7283093c1cd5bbbd75628f6d68beb0f5ae4`。无缓存 HTML 夹具为每次加载生成独立编号，通过实际点击记录文档编号、内存计数和滚动位置。底栏切到曲库并点选「网络」后，回到文档 3 的滚动位置仍为 859.73 CSS 像素。首页网格打开带标题栏的文档 4，首次点击的滚动位置为 0。按系统返回键再点 Tab，文档 3 的计数增至 3，整个过程共请求两个文档。
+
+An Android 14 x86_64 emulator ran the test bundle in the existing debug host with Reduce Transparency enabled. The installed APK matched the SHA-256 above. An uncached HTML fixture assigned a document ID per request and reported its in-memory counter and scroll offset on touch. After switching to Library and tapping Remote, document 3 resumed at 859.73 CSS pixels. The home grid opened document 4 with a topbar and initial scroll offset of zero. After system Back and reopening the tab, document 3 recorded its third tap. The server received two document requests in total.
+
+Linux x86_64 / Node 22.17.1。旧实现上的两个新增保留用例因缺少 WebView 失败。最终 `tsc -b`、`pnpm run build`（Lynx、Web）和 `pnpm test --maxWorkers=5`（381 个文件，3,985 项）通过。首次全量运行使用了测试桥产物和改动中的源码，最终结果来自生产构建后的独立重跑。Not run：iOS 与 HarmonyOS 设备验证。
+
+On Linux x86_64 with Node 22.17.1, both initial retention regressions failed on the old implementation because the expected WebView was absent. The final type check, Lynx and Web production builds, and all 3,985 tests in 381 files passed. The first full run used a test-bridge bundle and sources under edit. The final run followed the production build. Device tests on iOS and HarmonyOS remain outstanding.
+
+<a id="issue-601-web-element-registration"></a>
+
+## 2026-12-02 · #601 Web 登录控件注册 / Web login control registration
+
+Linux WPE WebKit 15.4（Playwright 1.20.2，revision 1616）通过 HTTPS 打开从主仓库 `d8917e0`、Lynx `e84a30ad` 构建的内嵌页面，复现了 iPhone 的 `Error @ lynx-core-chunk.js:5:16785`。宿主 HTML、`web-elements.js` 和 `lynx-core-chunk.js` 与同提交 CI 产物逐字节相同。主线程先在执行 `web-elements.js` 的第一个装饰器时抛出 `ReferenceError: Can't find variable: r`。该脚本返回 HTTP 200，但 `x-input` 没有注册，登录页内原生输入框数量为零。随后三个 `setValue` 调用失败，Worker 报告未处理拒绝。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7330970098) · [同提交 CI 产物](https://github.com/songloft-org/songloft/actions/runs/46616684853/artifacts/15471451218)
+
+Linux WPE WebKit 15.4 (Playwright 1.20.2, revision 1616) reproduced the iPhone’s `Error @ lynx-core-chunk.js:5:16785` over HTTPS using an embedded frontend built from parent `d8917e0` and Lynx `e84a30ad`. The host HTML, `web-elements.js` and `lynx-core-chunk.js` were byte-identical to the CI artifact. The first decorator in `web-elements.js` threw `ReferenceError: Can't find variable: r` on the main thread. The script returned HTTP 200, but `x-input` was unregistered and Login contained zero native inputs. Three subsequent `setValue` calls failed and the worker reported unhandled rejections. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7330970098) · [CI artifact](https://github.com/songloft-org/songloft/actions/runs/46616684853/artifacts/15471451218)
+
+复现时原始栈依次出现输入组件的 `InvokeRejectError`（压缩名 `kA`）、`fail` 和选择器的回调 `s`。这份栈里的 16785 与从分块开头数的第 16,785 个字符吻合，落在 `e.fail(t)` 的左括号，实际位置为第 5 行第 1735 列。用第 5 行第 16785 列推断代理构造失败的旧结论由此更正。
+
+The raw stack contained the input component’s `InvokeRejectError` (minified as `kA`), its `fail` handler, and the selector callback `s`. In this trace, 16785 matched the one-based character offset from the start of the chunk. It identified the opening parenthesis in `e.fail(t)` at line 5, column 1735. This corrects the earlier attribution to proxy construction based on column 16785 of line 5.
+
+最小复现只需一个静态私有字段。字段内的 `{c:[r,s]}=(0,helper.fn)(this)` 在旧引擎上丢失外层变量 `r`。改为 `{c:[r,s]}=helper.fn.call(void 0,this)` 后，赋值结果、接收者及参数均保留。构建补丁将同一改写应用到 Web Core 0.26.9 的 `web-elements.js` 中 69 处装饰器初始化。[WebKit 236843](https://bugs.webkit.org/show_bug.cgi?id=236843)
+
+One static private field reproduced the failure. Evaluating `{c:[r,s]}=(0,helper.fn)(this)` lost the outer binding for `r` on the older engine. Using `{c:[r,s]}=helper.fn.call(void 0,this)` preserved the assigned values, receiver and arguments. The build patch applies this rewrite to the 69 decorator initializers in `web-elements.js` from Web Core 0.26.9. [WebKit 236843](https://bugs.webkit.org/show_bug.cgi?id=236843)
+
+源码及回归测试 diff 的 SHA-256 为 `f881d7356a246a5245aa859f9ed49cee47733c42efeb6fb199702878cc12652d`。新增的产物断言在旧引擎上失败。修复后，Linux x86_64、Node 22.17.1 上的 `pnpm exec tsc -b`、`pnpm run build`、3,981 项 Vitest 和 95 项发布检查均通过。Go 以 `CGO_ENABLED=0` 构建成功，内嵌服务通过 HTTP 提供的原始、gzip 和 Brotli 响应解码后字节一致。
+
+The source and regression test diff had SHA-256 `f881d7356a246a5245aa859f9ed49cee47733c42efeb6fb199702878cc12652d`. The new packaging assertion failed on the old engine. After the fix, `pnpm exec tsc -b`, `pnpm run build`, all 3,981 Vitest tests and all 95 release checks passed on Linux x86_64 with Node 22.17.1. Go built with `CGO_ENABLED=0`. Identity, gzip and Brotli HTTP responses from the embedded server decoded to identical bytes.
+
+基线 `web-elements.js` 的 SHA-256 为 `fdcb454900c13f44925e0d5a61eca7780f2836bbe5b5c6fbcd928df7352fbffa`。候选在独立和内嵌构建中均为 `9b0b4321c986020694925726d4045a2b4747770be8a4eefc0e9d9433691d4dcb`。在无跨源隔离响应头的 HTTPS 子路径 `/songloft/`，Linux WebKit 15.4 和 Docker Chrome 121.0.6167.85 分别在两种产物上通过触摸聚焦用户名和密码、勾选协议、点击登录。后端返回 HTTP 200，页面离开登录页，四次运行均无未捕获的页面异常。复制的诊断为 `first-content-ready`。iPhone 真机及此前报告的 iOS 16/17 个案为 `Not run`，当前环境缺少对应设备。
+
+The baseline `web-elements.js` SHA-256 was `fdcb454900c13f44925e0d5a61eca7780f2836bbe5b5c6fbcd928df7352fbffa`. Both standalone and embedded candidate builds produced `9b0b4321c986020694925726d4045a2b4747770be8a4eefc0e9d9433691d4dcb`. Both builds ran at the HTTPS subpath `/songloft/` without cross-origin isolation headers. Linux WebKit 15.4 and Docker Chrome 121.0.6167.85 focused the username and password fields by touch, checked the agreement and submitted Login. The backend returned HTTP 200, the page navigated away from Login, and all four runs recorded zero uncaught page errors. The copied diagnostic reported `first-content-ready`. Not run on a physical iPhone or the previously reported iOS 16/17 devices because those devices were unavailable.
+
+<a id="issue-601-web-cached-function-proxy"></a>
+
+## 2026-12-01 · #601 Web Worker 代理定位 / Web worker proxy diagnostics
+
+`32105a6` 的 iOS 15.4 Safari 报告在首屏后 53 毫秒记录后台 Worker 未处理拒绝。分块与报告的 48,387 字节和 SHA-256 `359cbde1df95d216434ae1aed05dc30ba7f0778e35a057306de6acc1ec66fb5e` 一致。12 月 1 日按第 5 行的列号查到 `CachedFunctionProxy` 缓存初始化，并据此添加诊断。12 月 2 日的复现更正了这次定位。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7304810402) · [更正与复现](#issue-601-web-element-registration)
+
+The iOS 15.4 Safari report from `32105a6` recorded an unhandled background worker rejection 53 ms after first content. The chunk matched the reported 48,387 bytes and SHA-256 `359cbde1df95d216434ae1aed05dc30ba7f0778e35a057306de6acc1ec66fb5e`. On December 1 we interpreted the position as a column within line 5, found the `CachedFunctionProxy` cache initializer, and added diagnostics there. The December 2 reproduction corrected that interpretation. [Device report](https://github.com/songloft-org/songloft/issues/601#issuecomment-7304810402) · [Correction and reproduction](#issue-601-web-element-registration)
+
+复制诊断新增 `Worker proxy`，记录缓存初始化、枚举、定义或读取的失败阶段及可识别的键名。`Worker stack` 最多补充三个随包脚本的调用位置。代理继续抛出原异常。
+
+Copy diagnostics reports the cache initialization, enumeration, definition, or read phase and the identifier-shaped key under `Worker proxy`. `Worker stack` adds up to three shipped script locations. The proxy rethrows the original exception.
+
+主仓库基线 `159899a23cbf680cc6cf545fc11586bdeacf5fa4`，Lynx 基线 `b4c42b0226d08f52fe6734bbba7e20842cecde3a`，源码和测试 diff SHA-256 `60cc053a33e06f2d777bcc4ca10d6ddc0e5b26284b8ce7c851c7840bac598fb7`。Linux x86_64、Node 22.17.1。旧宿主有两项新增断言失败，候选 22 项诊断测试和全量 3,981 项 Vitest 通过。`tsc -b`、双目标构建、独立与内嵌 Web 打包、95 项发布检查通过。补丁首次应用、升级和重复运行得到相同分块。
+
+Parent baseline `159899a23cbf680cc6cf545fc11586bdeacf5fa4`, Lynx baseline `b4c42b0226d08f52fe6734bbba7e20842cecde3a`, and source and test diff SHA-256 `60cc053a33e06f2d777bcc4ca10d6ddc0e5b26284b8ce7c851c7840bac598fb7`. Linux x86_64, Node 22.17.1. The baseline host failed two new assertions. The candidate passed all 22 diagnostics tests and all 3,981 Vitest tests. Type checking, the dual-target build, standalone and embedded Web packaging, and all 95 release checks passed. Fresh, upgraded, and repeated patch applications yielded identical chunks.
+
+Docker Chrome 121 在 HTTPS 内嵌产物验证触摸聚焦、协议勾选和实际登录 HTTP 200。注入属性定义失败后，实际 Worker 发出 `define (getNativeApp)`。另一次注入的拒绝通过页面复制返回额外调用位置，报告省略夹具错误原文。Not run：本次候选的 Linux WebKit 15.4 下载超时，iPhone 真机待复测。
+
+Docker Chrome 121 verified touch focus, agreement selection, and HTTP 200 from a real sign-in on the embedded build over HTTPS. With an injected property definition failure, the actual worker reported `define (getNativeApp)`. A separate injected rejection exported an additional caller location through the Copy button and omitted the fixture's raw message. Not run: the Linux WebKit 15.4 download timed out and a physical iPhone still needs retesting.
+
+<a id="issue-601-web-worker-error-details"></a>
+
+## 2026-12-01 · #601 Web Worker 异常详情 / Web worker exception details
+
+含 `48c3c44` 的 dev 真机在首屏后 69 毫秒记录后台 Worker 未处理拒绝，随后首个指针事件命中应用。Worker 当时只发事件码，新候选把标准异常类型、常见引擎错误消息和可识别的随包脚本位置接入复制报告。原始堆栈、地址与任意错误文本不进入报告。 [真机日志](https://github.com/songloft-org/songloft/issues/601#issuecomment-7302110405) · [版本与诊断补充](https://github.com/songloft-org/songloft/issues/601#issuecomment-7302223289)
+
+The iPhone running the dev build with `48c3c44` recorded an unhandled background worker rejection 69 ms after first content. Its first pointer event reached the app. The worker previously sent only the event code. The candidate adds recognized exception types, common engine error messages, and shipped script locations to the copyable report. Raw stacks, addresses, and arbitrary error text stay out of the report. [Device log](https://github.com/songloft-org/songloft/issues/601#issuecomment-7302110405) · [Build and diagnostics follow-up](https://github.com/songloft-org/songloft/issues/601#issuecomment-7302223289)
+
+Lynx 基线 `7531a29243449584d9f7657bd5befe92cab9e442`，本地源码与测试 diff SHA-256 `e00901667cceb5d84f9fe13dce98b8774b6f83bf6bb6b9cee6bb03b3310d1e92`。Linux x86_64、Node 22.17.1。新增复制断言在基线因缺少 `Worker error` 行失败，候选 22 项定向测试通过。Web Core 首次应用、覆盖已打补丁的依赖、重复运行后得到相同产物。
+
+Lynx baseline `7531a29243449584d9f7657bd5befe92cab9e442`, local source and test diff SHA-256 `e00901667cceb5d84f9fe13dce98b8774b6f83bf6bb6b9cee6bb03b3310d1e92`. Linux x86_64, Node 22.17.1. The new copy assertions failed against the baseline because the `Worker error` line was missing. All 22 targeted tests passed on the candidate. Fresh, upgraded, and repeated Web Core patch applications yielded identical assets.
+
+`pnpm exec tsc -b`、`pnpm run build`、`pnpm run build:web`、内嵌打包和 95 项 `pnpm run test:release` 通过。Docker Chrome 121 打开实际产物，在首屏后让运行应用的 Worker 拒绝 Promise 或抛异常，再点击复制。内嵌版报告含 `ReferenceError`、错误消息和脚本行列，独立版报告保留 `TypeError` 与脚本行列并省略夹具任意文本。普通内嵌版访问首屏后面板保持收起。
+
+Type checking, the dual Lynx and Web build, standalone and embedded Web packaging, and all 95 release checks passed. Docker Chrome 121 rendered the built pages, triggered a rejection or thrown exception in the application worker after first content, and clicked Copy. The embedded report included the `ReferenceError`, message, and script line and column. The standalone report retained the `TypeError` and source location and omitted the fixture's arbitrary text. A regular visit to the embedded build kept the panel closed after first content.
+
+双产物构建后运行 `pnpm test`，3,981 项通过。Linux WebKit 15.4 在 HTTPS 下用相同两个产物再次触发运行中 Worker 的拒绝和抛错，点击复制后得到 WebKit 的缺失变量消息与脚本行列，普通抛错也保留了类型和位置。Not run：iPhone Safari 真机及报告人环境的原始异常复现。本次为本地诊断变更，待交付含该变更的包。
+
+All 3,981 Vitest tests passed after the dual build. Linux WebKit 15.4 over HTTPS repeated the live worker rejection and thrown exception on the two packages. Copy exported WebKit's missing-variable message and source line and column, plus the type and source location for the thrown error. Not run: iPhone Safari and reproduction of the original exception in the reporter's environment. The diagnostics change is local and awaits a build for the reporter.
+
+<a id="issue-601-web-login-interaction"></a>
+
+## 2026-12-01 · #601 Web 登录页触摸 / Touch input on Web Login
+
+报告人在含 `c8601e4` 的 dev 版上确认 iOS 15.4 Safari 已能渲染登录页，输入框、协议与登录按钮仍无响应。HTTPS 下，Linux WebKit 15.4 的移动视口触摸确实命中两个原生输入框并产生焦点，协议切换为已选，实际登录请求由临时 Songloft 后端返回 HTTP 200。独立复测 iPhone 仍是确定原因所需的证据。[真机复测](https://github.com/songloft-org/songloft/issues/601#issuecomment-7298211179)
+
+The reporter confirmed that the dev build containing `c8601e4` renders Login on iOS 15.4 Safari, where the inputs, agreement checkbox, and login button remain unresponsive. Over HTTPS, touch in a Linux WebKit 15.4 mobile viewport focused both native inputs, checked the agreement, and received HTTP 200 from a temporary Songloft backend for the real login request. The cause requires evidence from the iPhone. [Device retest](https://github.com/songloft-org/songloft/issues/601#issuecomment-7298211179)
+
+宿主页可通过 `?startup-diagnostics=1` 在首屏出现后显示复制入口。诊断记录首次真实手势命中的元素、是否在应用视图内、命中的输入框是否触发焦点，以及宿主收到的 Worker 或 Lynx 错误。日志一次性记录手势。普通访问首屏后收起面板，隐藏面板禁用指针命中。
+
+The host keeps copyable diagnostics available after the first screen with `?startup-diagnostics=1`. It records the element hit by the first trusted gesture, whether it was inside the app view, whether the targeted input received focus, and worker or Lynx errors received by the host. The gesture is logged once. On regular visits, the panel closes on first content and the hidden panel does not receive pointer events.
+
+主仓库基线 `c8601e403e34e7116ec2a72a4794a0dc679034c7`，Lynx 基线 `b551a669d312d7a1b158064bc1e2ab6fa9bf38f8`，源码与测试 diff SHA-256 `2ab8ac8008b25bfe78b976fd6dca744414f615f56f39bf88f90b423c49dccba2`。Linux x86_64、Node 22.17.1，`pnpm exec tsc -b`、`pnpm run build`、`pnpm run build:web`、内嵌 Web 打包、`pnpm test`（3,980 项）、`pnpm run test:release`（95 项）通过。新增回归在隔离的基线因首屏后无复制入口失败，候选通过。
+
+Go repository baseline `c8601e403e34e7116ec2a72a4794a0dc679034c7`, Lynx baseline `b551a669d312d7a1b158064bc1e2ab6fa9bf38f8`, and source and test diff SHA-256 `2ab8ac8008b25bfe78b976fd6dca744414f615f56f39bf88f90b423c49dccba2`. On Linux x86_64 and Node 22.17.1, type checking, Lynx and Web builds, embedded packaging, all 3,980 Vitest tests, and 95 release checks passed. The new regression failed against the isolated baseline because diagnostics were unavailable after the first screen. It passed on the candidate.
+
+Linux WebKit 15.4 与 Docker Chrome 121 在 HTTPS 下验证了默认和诊断入口、点击后的焦点、协议状态、诊断复制及 IndexedDB 一次性记录。诊断区的复制点击不会计入手势。注入的首屏后 Worker 拒绝均产生诊断阶段码，WebKit 另外验证了 Worker 抛错，及透明遮挡层被记录为应用外的元素。报告里只出现结构化事件，不包含测试夹具的错误原文和地址。iPhone Safari、同机其他浏览器和报告人的服务器未测试。
+
+Linux WebKit 15.4 and Docker Chrome 121 over HTTPS covered regular and diagnostic visits, focus after clicking, agreement state, report copying, and a single gesture entry in IndexedDB. Presses on Copy do not count as app gestures. Injected worker rejections after first content produced the expected diagnostic stage in both browsers. WebKit also reported a thrown worker error and recorded a transparent overlay as an element outside the app. The report contained structured events without the fixture's raw errors or addresses. The iPhone, its other browsers, and the reporter's server were not tested.
+
 <a id="library-editor-sort-boundaries"></a>
 
 ## 2026-11-30 · 曲库自定义视图拖动越界 / Dragging across library view groups

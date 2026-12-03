@@ -1,8 +1,40 @@
 # Handoff (2026-10-14)
 
+## 2026-12-03 · PR #25 review follow-up
+
+PR #25 merged at `00532ecf`. The local follow-up covers karaoke lyric saves, plugin toggles, bulk removal, the cache-task return route, quality switching, and search suggestions. [Verification](../../project/progress.md#lynx-pr25-follow-up)
+
+## 2026-12-03 · Plugin effects and the player shortcut
+
+PR #24 merged at `1a4d376a`, and the follow-up was pushed at `69a0746a`. It covers Android EQ gain restoration, borrowing after playback ends, pin preference ordering, the player's shortcut return route, and the mini-player tests. Android listening checks on a physical device are pending. [Verification](../../project/progress.md#lynx-plugin-effects-pr24)
+
+## 2026-12-03 · #601 Web Library list scrolling
+
+Both captures on the original iPhone showed overflowing Library content, `overflow-y: visible`, and a scroll offset that stayed at zero. The local Lynx Web build includes a list overflow fallback for browsers that lack `overflow: clip`. Docker Chrome verified touch scrolling and pagination in both standalone and embedded builds. The original iPhone still needs a retest. [Verification](../../project/progress.md#issue-601-web-list-overflow)
+
+## 2026-12-02 · #601 Web Home layout
+
+The original iPhone on iOS 15.4 Safari confirmed sign-in was restored, then reported empty space and clipped cards on Home. Linux WebKit 15.4 reproduced the layout. Resetting the incorrectly inherited `--flex` restored Home geometry and scrolling in both standalone and embedded builds. The original iPhone confirmed the Home fix. [Verification](../../project/progress.md#issue-601-web-home-flex)
+
+## 2026-12-02 · Mobile HTML plugin tabs
+
+The reporter confirmed normal tab switching on iOS and observed a reload when returning from lyrics. The full-screen player and plugin now share a layout route that keeps visited mobile HTML tabs mounted during playback navigation. The home grid continues to open an independent page. The lyrics round-trip still needs verification on iOS and HarmonyOS devices. [Verification](../../project/progress.md#mobile-html-plugin-player)
+
+## 2026-12-02 · #601 Web login control registration
+
+Linux WebKit 15.4 reproduced the iPhone’s `5:16785` report with the embedded frontend from `d8917e0`. A main-thread `ReferenceError` during custom element registration left Login visible without native input fields. After the decorator call was changed, both fields took touch focus and signing in after accepting the agreement returned HTTP 200. The original iPhone has confirmed this sign-in fix. [Reproduction and verification](../../project/progress.md#issue-601-web-element-registration)
+
 ## 2026-11-30 · Dragging across library view groups
 
 Each of Playlists, Songs, and Categories confines dragged rows to its own bounds. The official Android dev APK reproduced a song row overlapping the playlists on the third upward drag. The same sequence passed on an Android 14 emulator with the candidate bundle. Docker Chrome also verified both directions, sorting after scrolling, and saving. [Verification](../../project/progress.md#library-editor-sort-boundaries)
+
+## 2026-12-01 · #601 Touch input on Web Login
+
+The reporter confirmed that the dev build containing `c8601e4` renders Login on iOS 15.4 Safari, where the inputs and buttons remain unresponsive. Linux WebKit 15.4 over HTTPS focused the inputs, checked the agreement, and successfully signed in using touch. The host now supports `?startup-diagnostics=1` to copy post-render gesture, focus, and worker diagnostics. The device cause remains open. [Verification](../../project/progress.md#issue-601-web-login-interaction)
+
+The device report from the dev build containing `48c3c44` recorded a background worker rejection 69 ms after first content. The existing report contained only the stage code. The local candidate adds a `Worker error` line with the recognized exception type, engine message, and shipped script location. Collecting the device exception requires a build containing the change. [Verification](../../project/progress.md#issue-601-web-worker-error-details)
+
+The `32105a6` iPhone report gave `lynx-core-chunk.js:5:16785`. That investigation added proxy diagnostics and verified them with an injected error in Docker Chrome. The December 2 entry above records the raw call stack obtained during reproduction. [Earlier verification](../../project/progress.md#issue-601-web-cached-function-proxy)
 
 ## 2026-11-30 · #601 Blank Web startup screen
 

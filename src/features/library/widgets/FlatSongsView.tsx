@@ -16,7 +16,7 @@ import {
 } from '../api/index.js'
 import { flattenSongs } from '../data/pagination.js'
 import { useDebounce } from '../data/use-debounce.js'
-import { useSongsInfiniteQuery } from '../data/songs-query.js'
+import { useSongNamesQuery, useSongsInfiniteQuery } from '../data/songs-query.js'
 import { librarySortFilters, type LibrarySortId, type SortOrder } from '../domain/library-sort.js'
 import { usePlayerStore } from '../../player/store/index.js'
 import { indexedSongCacheAvailable } from '../../player/data/indexed-song-cache.js'
@@ -95,19 +95,10 @@ export function FlatSongsView({
     ? (showHidden ? MUSIC_EXCLUDE_PLAYLIST_LABELS_WITH_HIDDEN : MUSIC_EXCLUDE_PLAYLIST_LABELS)
     : (showHidden ? 'none' : undefined)
 
-  // Autocomplete: fetch names matching prefix for suggestions
-  const [namesCache, setNamesCache] = useState<string[]>([])
-  const [namesFetched, setNamesFetched] = useState(false)
-  if (searchText.length >= 2 && !namesFetched) {
-    setNamesFetched(true)
-    void getSongsApi().getSongNames('title', {
-      type,
-      excludePlaylistLabels: nameExcludePlaylistLabels,
-    }).then(setNamesCache).catch(() => {})
-  }
-  const activeSuggestions = searchText !== dismissedSearch && searchText.length >= 2
-    ? namesCache.filter(n => n.toLowerCase().includes(searchText.toLowerCase())).slice(0, 5)
-    : []
+  const showSuggestions = searchText !== dismissedSearch && searchText.length >= 2
+  const { data: names = [] } = useSongNamesQuery({
+    type, excludePlaylistLabels: nameExcludePlaylistLabels,
+  }, showSuggestions)
 
   const filters = useMemo<SongsFilters>(() => {
     const f: SongsFilters = { ...librarySortFilters(sortId, sortOrder) }
@@ -137,6 +128,10 @@ export function FlatSongsView({
   }, [searchText, sortId, sortOrder, type, showHidden])
 
   const query = useSongsInfiniteQuery(filters)
+  const activeSuggestions = showSuggestions
+    ? names.filter(n => n.toLowerCase().includes(searchText.toLowerCase())).slice(0, 5)
+    : []
+
   const songs = useMemo(() => flattenSongs(query.data?.pages), [query.data?.pages])
   const total = query.data?.pages[0]?.total ?? 0
 

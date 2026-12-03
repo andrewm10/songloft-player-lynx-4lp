@@ -19,7 +19,7 @@
  * generalises it.
  */
 
-import { activeNavPath } from './shell-navigation.js'
+import { activeNavPath, type ContentLocation } from './shell-navigation.js'
 
 /** Where a back press should go. `to` is a router path, never a history delta. */
 export type BackAction =
@@ -48,7 +48,7 @@ export interface LibrarySearchLike {
 
 export interface PluginRouteLocation {
   entryPath: string
-  search: { tab?: boolean; from?: 'manager' }
+  search: { tab?: boolean; from?: 'manager' | 'player' }
 }
 
 export function pluginRouteLocation(
@@ -61,7 +61,7 @@ export function pluginRouteLocation(
     entryPath,
     search: {
       ...(search.tab === true ? { tab: true } : {}),
-      ...(search.from === 'manager' ? { from: 'manager' } : {}),
+      ...(search.from === 'manager' || search.from === 'player' ? { from: search.from } : {}),
     },
   }
 }
@@ -69,6 +69,8 @@ export function pluginRouteLocation(
 export interface RouteBackContext {
   videoReturnPlugin?: PluginRouteLocation
   playerReturnPlugin?: PluginRouteLocation
+  videoReturnContent?: ContentLocation
+  cacheTasksReturnContent?: ContentLocation
 
   /**
    * Live tab roots — the three built-ins plus one per enabled plugin tab. Must
@@ -86,6 +88,8 @@ export interface RouteBackContext {
   pluginTabEntry?: boolean
   /** Plugin opened from the installed list returns there after its internal history. */
   pluginManagerEntry?: boolean
+  /** Plugin opened from the player's overflow menu returns to the player. */
+  pluginPlayerEntry?: boolean
   /** Which tab the shell was last on, for the chrome-less pages that return to it. */
   lastShellLocation: string
   /**
@@ -93,7 +97,7 @@ export interface RouteBackContext {
    * full-screen player this is where the user actually came from, so it wins over
    * the tab root when returning from `/player`.
    */
-  lastContentLocation?: { pathname: string; search: Record<string, unknown> }
+  lastContentLocation?: ContentLocation
   /** The library's last sub-view, so returning to it does not reset the view. */
   lastLibrarySearch: LibrarySearchLike
 }
@@ -156,6 +160,10 @@ export function resolveRouteBack(
   pathname: string,
   ctx: RouteBackContext,
 ): BackAction {
+  if (pathname.startsWith('/plugin/') && ctx.pluginPlayerEntry) {
+    return { kind: 'navigate', to: '/player' }
+  }
+
   /*
    * A tab root is where back stops being navigation and starts being "leave".
    * Checked first so a plugin tab at `/plugin/foo` prompts to exit while the same
@@ -182,6 +190,10 @@ export function resolveRouteBack(
   if (pathname === '/player/video' && ctx.videoReturnPlugin) {
     return { kind: 'navigate', to: '/plugin/$entryPath', plugin: ctx.videoReturnPlugin }
   }
+  // A "watch MV" row action skips the full-screen player on the way in, so
+  // back must skip it on the way out too — return to the list it came from.
+  if (pathname === '/player/video' && ctx.videoReturnContent) return toContent(ctx.videoReturnContent)
+  if (pathname === '/settings/cache-tasks' && ctx.cacheTasksReturnContent) return toContent(ctx.cacheTasksReturnContent)
 
   const explicit = explicitParentOf(pathname)
   if (explicit) return { kind: 'navigate', to: explicit }
@@ -249,6 +261,19 @@ function toLastShell(ctx: RouteBackContext): BackAction {
     return { kind: 'navigate', to: '/library', librarySearch: ctx.lastLibrarySearch }
   }
   return { kind: 'navigate', to: ctx.lastShellLocation }
+}
+
+function toContent({ pathname, search }: ContentLocation): BackAction {
+  const plugin = pluginRouteLocation(pathname, search)
+  if (plugin) return { kind: 'navigate', to: '/plugin/$entryPath', plugin }
+  if (pathname === '/library') {
+    return { kind: 'navigate', to: '/library', librarySearch: {
+      view: typeof search.view === 'string' ? search.view : undefined,
+    } }
+  }
+  return Object.keys(search).length
+    ? { kind: 'navigate', to: pathname, search }
+    : { kind: 'navigate', to: pathname }
 }
 
 /**

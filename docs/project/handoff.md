@@ -1,8 +1,40 @@
 # 工作交接（2026-10-14）
 
+## 2026-12-03 · PR #25 审核补修
+
+PR #25 已合并为 `00532ecf`。本地补修覆盖逐字歌词保存、插件开关、批量移除、缓存任务返回、音质切换和搜索联想。 [验证记录](progress.md#lynx-pr25-follow-up)
+
+## 2026-12-03 · 插件音效与播放菜单固定入口
+
+PR #24 已合并为 `1a4d376a`，后续修复已推送为 `69a0746a`。修复覆盖 Android EQ 连点恢复、停播后的借用限制、固定偏好竞态、播放菜单返回路径和迷你播放条测试。Android 真机听音待验收。[验证记录](progress.md#lynx-plugin-effects-pr24)
+
+## 2026-12-03 · #601 Web 曲库列表滚动
+
+原 iPhone 的两轮诊断均显示曲库内层有溢出、`overflow-y: visible`，滑动偏移维持为 0。Lynx Web 发布包已在本地补上不支持 `overflow: clip` 时的列表滚动回退。Docker Chrome 验证独立版和内嵌版可触摸滚动并加载下一页，原 iPhone 待复测。[验证记录](progress.md#issue-601-web-list-overflow)
+
+## 2026-12-02 · #601 Web 首页布局
+
+iOS 15.4 Safari 真机确认登录恢复，随后报告首页留白和卡片裁切。Linux WebKit 15.4 复现后修复了旧引擎错误继承的 `--flex`，独立和内嵌 Web 产物均通过首页尺寸及滚动验证。原 iPhone 已确认首页修复生效。[验证记录](progress.md#issue-601-web-home-flex)
+
+## 2026-12-02 · 移动 HTML 插件 Tab
+
+报告人已在 iOS 确认普通 Tab 切换保留 HTML 插件状态，并反馈打开歌词页再返回会重载。全屏播放器与插件现在共享同一层路由，已访问的移动 HTML Tab 在播放器打开期间保持挂载。首页网格继续打开独立页面。歌词往返仍待 iOS 和 HarmonyOS 设备复验。[验证记录](progress.md#mobile-html-plugin-player)
+
+## 2026-12-02 · #601 Web 登录控件注册
+
+Linux WebKit 15.4 用 `d8917e0` 的内嵌前端复现了真机的 `5:16785`。主线程注册 Lynx 自定义元素时抛出 `ReferenceError`，页面能显示标签，但没有可聚焦的原生输入框。修改装饰器调用后，两个输入框都能触摸聚焦，勾选协议后登录返回 HTTP 200。原 iPhone 已确认这次登录修复生效。[复现与验证](progress.md#issue-601-web-element-registration)
+
 ## 2026-11-30 · 曲库自定义视图拖动越界
 
 歌单、歌曲和分类各自限制拖动行的位置与绘制范围。官方 Android dev APK 复现了第三次上拖覆盖歌单，Android 14 模拟器换入候选 bundle 后通过同一序列。Docker Chrome 也验证了双向拖动、滚动后排序及保存。[验证记录](progress.md#library-editor-sort-boundaries)
+
+## 2026-12-01 · #601 Web 登录页触摸
+
+报告人在包含 `c8601e4` 的 dev 版上确认 iOS 15.4 Safari 能显示登录页，输入和按钮仍无响应。Linux WebKit 15.4 的 HTTPS 环境能触摸聚焦、勾选协议并登录成功。宿主页现支持通过 `?startup-diagnostics=1` 复制首屏后的手势、输入焦点及 Worker 异常。真机原因待取证。[验证记录](progress.md#issue-601-web-login-interaction)
+
+含 `48c3c44` 的 dev 真机报告在首屏后 69 毫秒记录后台 Worker 的未处理拒绝。原有上报只有阶段码。本地候选在 `Worker error` 行附上可识别的异常类型、引擎消息与随包脚本位置，待发布后收集真机异常。[验证记录](progress.md#issue-601-web-worker-error-details)
+
+含 `32105a6` 的 iPhone 报告给出 `lynx-core-chunk.js:5:16785`。当时据此添加了代理异常诊断，并用 Docker Chrome 的注入故障验证。后续 WebKit 复现取得了实际调用栈，定位见上方 12 月 2 日记录。[当时的验证](progress.md#issue-601-web-cached-function-proxy)
 
 ## 2026-11-30 · #601 Web 启动白屏
 

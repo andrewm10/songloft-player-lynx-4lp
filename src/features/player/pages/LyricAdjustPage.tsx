@@ -14,7 +14,7 @@ import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog.js'
 import { useBackHandler } from '../../../shared/nav/use-back-handler.js'
 import { toast } from '../../../shared/ui/toast-store.js'
 import { getSongsApi } from '../../library/api/index.js'
-import { parseLrc, stringifyLyric } from '../domain/lyric-parser.js'
+import { selectTimedLyric, shiftEnhancedLrcByLine, shiftLrcTimestamps, stringifyLyric } from '../domain/lyric-parser.js'
 import { removeCachedLyric } from '../data/lyric-cache.js'
 import { usePlayerStore } from '../store/index.js'
 import { useLyricStore } from '../store/index.js'
@@ -57,6 +57,9 @@ export function LyricAdjustPage() {
   const { t } = useTranslation()
   const song = usePlayerStore((s) => s.currentSong)
   const rawLyric = useLyricStore((s) => s.rawLyric)
+  const rawTranslatedLyric = useLyricStore((s) => s.rawTranslatedLyric)
+  const rawRomanizedLyric = useLyricStore((s) => s.rawRomanizedLyric)
+  const rawEnhancedLyric = useLyricStore((s) => s.rawEnhancedLyric)
 
   const [globalOffsetMs, setGlobalOffsetMs] = useState(0)
   const [perLineDeltaMs, setPerLineDeltaMs] = useState<Record<number, number>>({})
@@ -64,11 +67,16 @@ export function LyricAdjustPage() {
   const [confirmDiscard, setConfirmDiscard] = useState(false)
 
   // Base lines parsed once from the raw LRC — the times never move; every
-  // adjustment is layered on top so "reset" is trivial.
-  const baseLines = useMemo(() => parseLrc(rawLyric ?? ''), [rawLyric])
+  // adjustment is layered on top so "reset" is trivial. When karaoke lyrics
+  // are present the player shows *those*, so edit the same source: otherwise
+  // the adjustment page lists different lines and saving changes nothing.
+  const { lines: baseLines, fromEnhanced } = useMemo(
+    () => selectTimedLyric(rawLyric ?? '', rawEnhancedLyric ?? ''),
+    [rawLyric, rawEnhancedLyric],
+  )
 
-  const hasChanges =
-    globalOffsetMs !== 0 || Object.values(perLineDeltaMs).some((v) => v !== 0)
+  const hasChanges = baseLines.length > 0
+    && (globalOffsetMs !== 0 || Object.values(perLineDeltaMs).some(v => v !== 0))
 
   const adjustedTime = (index: number): number => {
     const base = baseLines[index]?.timeMs ?? 0
@@ -111,7 +119,33 @@ export function LyricAdjustPage() {
     }))
     const newLrc = stringifyLyric(adjusted)
 
-    void getSongsApi().updateLyrics(song.id, { lyricSource: 'manual', lyric: newLrc })
+    // Keep companion tracks aligned: a shift applied only to the main LRC
+    // breaks the 500 ms translation pairing (translations vanish) and leaves
+    // karaoke word timing on the old positions. Per-line deltas are folded
+    // into the karaoke stream by line index; translations/romanization get
+    // the global shift (they have no per-line nudge in this UI).
+    const deltas = baseLines.map((_line, index) => globalOffsetMs + (perLineDeltaMs[index] ?? 0))
+    const payload: Parameters<ReturnType<typeof getSongsApi>['updateLyrics']>[1] = {
+      lyricSource: 'manual',
+      lyric: newLrc,
+    }
+    if (rawEnhancedLyric) {
+      // The PUT replaces the full payload, even when this field is not displayed.
+      payload.lxlyric = fromEnhanced
+        ? shiftEnhancedLrcByLine(rawEnhancedLyric, deltas)
+        : shiftLrcTimestamps(rawEnhancedLyric, globalOffsetMs)
+    }
+    if (!fromEnhanced && rawLyric && baseLines.some(line => line.words?.length)) {
+      payload.lyric = shiftEnhancedLrcByLine(rawLyric, deltas)
+    }
+    if (rawTranslatedLyric) {
+      payload.tlyric = shiftLrcTimestamps(rawTranslatedLyric, globalOffsetMs)
+    }
+    if (rawRomanizedLyric) {
+      payload.rlyric = shiftLrcTimestamps(rawRomanizedLyric, globalOffsetMs)
+    }
+
+    void getSongsApi().updateLyrics(song.id, payload)
       .then(async ({ fileWriteStatus }) => {
         // Evict the pre-adjustment cache so the player's next load pulls the
         // new text (the lyric URL itself did not change).

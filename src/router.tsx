@@ -175,9 +175,16 @@ const deviceCacheRoute = createRoute({
   component: DeviceCachePage,
 })
 
-/** `/player` — chrome-less, not wrapped by the shell. */
-const playerRoute = createRoute({
+// A shared match keeps mobile plugin documents mounted while a full-screen
+// player route occupies the outlet. Login and offline cache end that lifetime.
+const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
+  id: 'shell',
+  component: ShellLayout,
+})
+
+const playerRoute = createRoute({
+  getParentRoute: () => shellRoute,
   path: '/player',
   component: PlayerPage,
 })
@@ -187,20 +194,20 @@ const playerRoute = createRoute({
  * nudge), chrome-less like its sibling player pages.
  */
 const lyricAdjustRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: '/player/lyrics/adjust',
   component: LyricAdjustPage,
 })
 
 const dlnaRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: '/player/dlna',
   component: DlnaPage,
 })
 
 /** `/player/eq` — chrome-less equalizer full-screen page, sibling to /player. */
 const equalizerRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: '/player/eq',
   component: EqualizerPage,
 })
@@ -211,16 +218,9 @@ const equalizerRoute = createRoute({
  * the backdrop; the page only paints the close control above it.
  */
 const fullVideoRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => shellRoute,
   path: '/player/video',
   component: FullVideoPage,
-})
-
-/** Pathless layout route: everything under it renders inside the shell. */
-const shellRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  id: 'shell',
-  component: ShellLayout,
 })
 
 const listRoute = createRoute({
@@ -419,15 +419,19 @@ const githubDiscoveryRoute = createRoute({
  * only the tab entries have to supply it.
  * `?from=manager` records the installed-list entry so the shared back policy
  * returns to `/settings/plugins` rather than the last Home/Library tab.
+ * `?from=player` returns to the player when opened from its overflow menu.
  */
 const pluginWebViewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/plugin/$entryPath',
-  validateSearch: (search: Record<string, unknown>): { tab?: boolean; launch?: true; from?: 'manager' } => ({
-    ...(search.tab === true ? { tab: true } : {}),
-    ...(search.tab === true && search.launch === true ? { launch: true as const } : {}),
-    ...(search.from === 'manager' ? { from: 'manager' as const } : {}),
-  }),
+  validateSearch: (search: Record<string, unknown>): { tab?: boolean; launch?: true; from?: 'manager' | 'player' } => {
+    if (search.from === 'player') return { from: 'player' }
+    return {
+      ...(search.tab === true ? { tab: true } : {}),
+      ...(search.tab === true && search.launch === true ? { launch: true } : {}),
+      ...(search.from === 'manager' ? { from: 'manager' } : {}),
+    }
+  },
   component: PluginWebViewPage,
 })
 
@@ -527,12 +531,12 @@ const editPlaylistRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   loginRoute,
   deviceCacheRoute,
-  playerRoute,
-  lyricAdjustRoute,
-  dlnaRoute,
-  equalizerRoute,
-  fullVideoRoute,
   shellRoute.addChildren([
+    playerRoute,
+    lyricAdjustRoute,
+    dlnaRoute,
+    equalizerRoute,
+    fullVideoRoute,
     listRoute,
     libraryLayoutRoute.addChildren([
       libraryRoute,

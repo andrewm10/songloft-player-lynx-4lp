@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, fireEvent, getQueriesForElement, render } from '@lynx-js/react/testing-library'
+import { act, fireEvent, getQueriesForElement, render as renderWithLynx } from '@lynx-js/react/testing-library'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 /**
  * MiniPlayer render smoke. Mocks the player store (static, non-subscribing),
@@ -38,6 +39,11 @@ vi.mock('../../library/data/favorites.js', () => ({
 vi.mock('../data/audio-tracks-query.js', () => ({
   useAudioTracks: () => ({ data: [], isPending: false, isError: false, refetch: async () => {} }),
 }))
+// PlayerMoreMenu also reads the pinned plugin list through react-query. No
+// QueryClient is mounted in this smoke test, so keep that lookup inert.
+vi.mock('../../jsplugin/data/jsplugin-query.js', () => ({
+  usePluginsQuery: () => ({ data: { plugins: [] }, isPending: false, isError: false }),
+}))
 vi.mock('../store/dlna-store.js', async (original) => {
   const actual = await original<typeof import('../store/dlna-store.js')>()
   const { makeDlnaStoreMock } = await import('../../../__tests__/_render-mocks.js')
@@ -55,6 +61,13 @@ const { MiniPlayer } = await import('../widgets/MiniPlayer.js')
 const { changeMiniPlayerControls, miniPlayerControls } = await import('../data/mini-player-controls.js')
 const { createMemoryStorage, setSongloftStorage } = await import('../../../core/storage/index.js')
 const { setShellWidth } = await import('../../../shared/nav/shell-navigation.js')
+
+function render(element: Parameters<typeof renderWithLynx>[0]) {
+  const client = new QueryClient()
+  return renderWithLynx(element, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+}
 
 // The play-mode button is gated on the measured shell width; the test renderer
 // has no layout, so seed it with a phone width.

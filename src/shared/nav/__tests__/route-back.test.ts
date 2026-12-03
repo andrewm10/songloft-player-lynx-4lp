@@ -75,10 +75,20 @@ beforeEach(() => {
 afterEach(() => resetBackRouterForTests())
 
 describe('plugins opened from the installed list', () => {
+  test('the plugin tab and full-screen player share their layout until the user leaves the session', () => {
+    const layout = router.routesByPath['/plugin/$entryPath'].parentRoute
+    for (const path of ['/player', '/player/lyrics/adjust', '/player/eq', '/player/dlna', '/player/video'] as const) {
+      expect(router.routesByPath[path].parentRoute?.id).toBe(layout?.id)
+    }
+    expect(router.routesByPath['/login'].parentRoute?.id).not.toBe(layout?.id)
+    expect(router.routesByPath['/device-cache'].parentRoute?.id).not.toBe(layout?.id)
+  })
+
   test('the plugin route keeps the manager source and ignores arbitrary return targets', () => {
     const route = Object.values(router.routesById).find((r) => r.fullPath === '/plugin/$entryPath')!
     const validate = route.options.validateSearch as (search: Record<string, unknown>) => unknown
     expect(validate({ from: 'manager' })).toEqual({ from: 'manager' })
+    expect(validate({ from: 'player', tab: true, launch: true })).toEqual({ from: 'player' })
     expect(validate({ from: 'https://example.com' })).toEqual({})
     expect(validate({ tab: true })).toEqual({ tab: true })
   })
@@ -114,6 +124,19 @@ describe('plugins opened from the installed list', () => {
     }))).toEqual({ kind: 'exit-prompt' })
   })
 })
+
+test.each([BUILT_IN_TABS, [...BUILT_IN_TABS, '/plugin/audio-fx']])(
+  'returns from a pinned plugin to the player with nav paths %j', (...navPaths) => {
+    const navigate = vi.fn()
+    setNavPaths(navPaths)
+    setBackRouter({
+      state: { location: { pathname: '/plugin/audio-fx', search: { from: 'player' } } },
+      navigate,
+    } as never)
+    expect(performRouteBack()).toBe(true)
+    expect(navigate).toHaveBeenCalledWith({ to: '/player' })
+  },
+)
 
 describe('every route the app can be on has a declared back target', () => {
   const paths = leafRoutePaths()
@@ -378,5 +401,42 @@ test('fullscreen audio returns through the typed plugin route with its original 
   }))).toEqual({
     kind: 'navigate', to: '/plugin/$entryPath',
     plugin: { entryPath: 'radio', search: { from: 'manager' } },
+  })
+})
+
+describe('logic-bug round 2: returning from side trips', () => {
+  test('an MV opened from a song row returns to that list, not the player', () => {
+    const action = resolveRouteBack('/player/video', ctx({
+      videoReturnContent: { pathname: '/playlists/7', search: {} },
+    }))
+    expect(action.kind === 'navigate' && action.to).toBe('/playlists/7')
+  })
+
+  test('an MV opened from the player falls back to the player', () => {
+    const action = resolveRouteBack('/player/video', ctx({
+      lastContentLocation: { pathname: '/playlists/7', search: {} },
+    }))
+    expect(action.kind === 'navigate' && action.to).toBe('/player')
+  })
+
+  test('cache tasks opened from a playlist return to that playlist', () => {
+    const action = resolveRouteBack('/settings/cache-tasks', ctx({
+      cacheTasksReturnContent: { pathname: '/playlists/7', search: {} },
+      lastContentLocation: { pathname: '/settings/cache-tasks', search: {} },
+    }))
+    expect(action.kind === 'navigate' && action.to).toBe('/playlists/7')
+  })
+
+  test('cache tasks restore the originating library view', () => {
+    expect(resolveRouteBack('/settings/cache-tasks', ctx({
+      cacheTasksReturnContent: { pathname: '/library', search: { view: 'songs' } },
+    }))).toEqual({ kind: 'navigate', to: '/library', librarySearch: { view: 'songs' } })
+  })
+
+  test('cache tasks opened from settings still return to settings', () => {
+    const action = resolveRouteBack('/settings/cache-tasks', ctx({
+      lastContentLocation: { pathname: '/settings', search: {} },
+    }))
+    expect(action.kind === 'navigate' && action.to).toBe('/settings')
   })
 })

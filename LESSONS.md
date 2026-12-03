@@ -1,5 +1,21 @@
 # Lynx 客户端开发经验
 
+### 用原浏览器会话验证 Lynx Web 插件升级
+
+- Songloft v2.13.14（`a58fe65`）的嵌入 Web 宿主从固定 URL 加载插件 bundle，服务端允许缓存一年。Chrome 121 通过局域网地址先打开 MIoT v2026.12.2.2，再原地升级到 v2026.12.2.3。服务器已提供新版字节，原会话仍报 `isIntercomCommand is not a function`。仅清除 HTTP 缓存后，同一会话可以展开口令。[songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
+- Web 子帧使用已安装插件的 `zip_hash` 生成版本 URL。Lynx 基线 `80fc7717` 的两项 URL 回归失败。接入修复后的 Web 构建，用同一浏览器会话重复升级，子帧请求带新哈希的 URL，可以展开口令并切回「监听对话与索引」。
+- 页内重开时，直接改旧子帧的 URL 触发了运行时异常。沿用已有销毁流程，等旧子帧释放后再创建新实例。新增生命周期回归在旧实现下仍看到旧节点，修复后通过。Seen 1× (2026-12-03)。
+
+### 用请求顺序和目标地址验证商店代理
+
+- Lynx 基线 `180f8fe7` 在 GitHub 代理设置返回前发起首次清单请求。网络设置页保存新代理后，商店也可能继续使用 5 分钟内缓存的旧地址。两项回归在旧实现下失败。[songloft-org/songloft-plugin-registry#21](https://github.com/songloft-org/songloft-plugin-registry/pull/21#issuecomment-7336993532)
+- 商店拉取先等待共享代理查询，手动刷新重新查询，保存成功后使共享缓存失效。无头 Chrome 延迟设置响应 1.6 秒，确认清单请求随后命中镜像 A。从设置页保存镜像 B 后，重新打开商店和点击「刷新」都命中 B。Seen 1× (2026-12-02)。
+
+### 用文档编号验证原生 HTML 插件的两个入口
+
+- 同一个插件路径既可以是导航 Tab，也可以是首页网格页。决定哪个 WebView 可见时要同时检查入口类型。对无缓存的测试页逐次编号，点击时读回计数和滚动位置，可同时检查重载、触摸命中及两个入口的隔离。Android 14 模拟器上 Tab 往返始终命中文档 3，网格命中文档 4。Seen 1×（2026-12-02）。[验证记录](docs/project/progress.md#mobile-html-plugin-tabs)
+- 全屏歌词往返还要统计文档请求总数。第一次修正保住了原文档和滚动位置，但导航开始时 URL 先于页面切换，临时创建了第二个 WebView。播放器位置和插件归属都应读取 Outlet 当前匹配的页面。[歌词往返验证](docs/project/progress.md#mobile-html-plugin-player)
+
 ### 分组排序要检查拖动中的跨组覆盖
 
 - Android dev `5fde538f` 连续把歌单末项、电台和歌曲末项拖到各组顶部时，被拖的歌曲行盖住了歌单。只看松手后的数据会漏掉这一帧。仅设置 `boundaryId` 时，Android 仍出现过拖动行盖住编辑器工具栏。
@@ -19,6 +35,14 @@
 
 - Linux WebKit 15.4 在 HTTPS 下复现了 #601 跟进报告。主线程已就绪，bundle 返回 200 并解码完成，但独立的 `lynx-core-chunk.js` 含 class 静态初始化块，后台 Worker 解析失败。[真机报告](https://github.com/songloft-org/songloft/issues/601#issuecomment-7274788263)
 - 同时核对构建产物中的应用 bundle 和运行时分块。将这 8 处单一赋值改为静态字段，Linux WebKit 15.4 的独立部署恢复登录页。诊断复用真实 Worker 请求，分别记录请求、解码与 Worker 错误。Seen 1× (2026-11-30)。[WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)
+- 同一 Issue 的真机复测发现登录页能渲染时仍可能无法操作。旧引擎验收要用实际手势验证输入框焦点、协议勾选和登录请求。Linux WebKit 15.4 在 `b551a669` 上完成这三个动作，iPhone 仍需单独取证。[交互验证](docs/project/progress.md#issue-601-web-login-interaction)
+- 真机在含 `48c3c44` 的版本复制了首屏后拒绝标记，Worker 当时只发送阶段码，异常详情无法回传。验证诊断时，在实际 Worker 中触发拒绝并点击复制，检查报告有可定位的异常字段且省略任意文本和地址。此项属于同一次 #601 调查。[异常详情验证](docs/project/progress.md#issue-601-web-worker-error-details)
+
+- 登录页能看到却无法操作时，先查宿主控制台的首个错误，并核对 `customElements.get('x-input')` 和其 shadow root 内的原生输入框。#601 的 WebKit 15.4 先在注册控件时抛出 `ReferenceError`，Worker 随后收到 `setValue` 失败回调。用原始调用栈核对源码位置。这次记录的 16785 对应文件内偏移。此项仍属同一次 #601 调查。[复现与验证](docs/project/progress.md#issue-601-web-element-registration)
+- 登录后的布局也要量实际尺寸。#601 的 WebKit 15.4 已加载应用样式表，但忽略 `@property`，使子元素继承父元素的 `--flex`。兼容样式逐元素重置该简写后，首页顶栏从 322px 恢复到 74px，歌单区从 105px 恢复到 168px。此项仍属同一次 #601 调查。[首页验证](docs/project/progress.md#issue-601-web-home-flex)
+- 触摸命中后还要检查浏览器是否派发 `click`。#601 的旧 WebKit 底栏和曲库分类收到触摸事件，鼠标点击也成功，但在 ShadowRoot 上委托的点击没有触发。给 Web Core 生成的实际页面元素加被动监听后，触摸能产生正常的点击。曲库滚动另外用可信触摸滑动、滚动偏移和分页请求验证。此项仍属同一次 #601 调查。[点击与滚动验证](docs/project/progress.md#issue-601-web-page-touch)
+- #601 的真机首个手势只报告了 `SCROLL-VIEW`。取证时按页面保留各自的纵向滑动，并在同一实际滚动节点上读取 `clientHeight`、`scrollHeight` 和 `scrollTop`。Web `x-list` 的 `scrollHeight` 转发到 shadow 内层，宿主的 `clientHeight` 仍来自外层。此项属于同一次调查。[曲库滚动取证](docs/project/progress.md#issue-601-web-library-scroll)
+- Web `x-list` 的内层滚动节点会继承宿主的 `overflow`。核对发布包中的实际声明，CSS 压缩可能将两轴合并成旧浏览器会整条丢弃的 `overflow: clip scroll`。在原声明前补 `overflow: hidden scroll`，横向列表交换两轴。此项属于同一次 #601 调查。[滚动回退验证](docs/project/progress.md#issue-601-web-list-overflow)
 
 ### 路由返回策略只依赖纯导航数据
 
@@ -107,7 +131,8 @@
 - 播放歌词 Store 和逐字 LRC 解析使用基线 `f624965610b21fab03d8aec33b08d34cb90a1cba` 验证。[songloft-org/songloft-player#54](https://github.com/songloft-org/songloft-player/issues/54)
 - 原解析器的尖括号单测可通过，但 Store 只在 `lxlyric` 分支调用它。旧实现的四项新增回归分别暴露行内单方括号、洛雪相对偏移、双括号及歌词字段选择问题。
 - 普通 `.lrc` 旁挂歌词经 `lyric` 字段传输，专用 `lxlyric` 有可用逐字时间时优先。使用真实格式夹具走 Store、缓存和播放器，保留普通 LRC 连续行首标签的重复语义。
-- Seen 1× (2026-11-18)。
+- 2026-12-03，PR #25 的保存路径把方括号和尖括号一起替换掉，逐字歌词写回后失去时间标签。保存回归应断言实际 PUT 的歌词字段，再解析写出的文本，核对时间顺序、词级标签及重复行。PUT 会替换整份歌词，须携带现有陪衬字段，即使播放器当前使用的是另一轨歌词。[验证记录](docs/project/progress.md#lynx-pr25-follow-up)
+- Seen 2× (2026-11-18, 2026-12-03)。
 
 ### DESKTOP-002：隔离 Node 与 Lynx weak N-API 的 C++ 包装符号
 
@@ -741,6 +766,12 @@
 - Apple 音频探针复现旧 NBandEQ 的格式设置返回 -10868、渲染返回 -50。设置参数成功只能证明配置写入，无法证明读取了 tap 音频。
 - 为每个 tap 配置 planar Float32 AudioUnit 及输入回调。用 AVAssetReader 读取实际混音，验证指定频率增益和清除后恢复的 PCM。 [验收记录](docs/project/progress.md#plugin-spatial-effects)
 - Seen 1× (2026-11-21)。
+
+### 安卓 EQ 渐变要保留播放器原始增益
+
+- PR #24 合并版本的 Kotlin 探针中，第一次切换还剩 25% 增益时就写入 EQ。在增益为 0 时再次切换，播放器最终也维持在 0。
+- 每轮渐变只读取一次恢复增益。等待播放器收到零增益后，在静音窗口处理排队的效果写入，并在轮次结束时恢复基线。宿主与插件的写入共用此路径，插件在写入后才收到回执。[验证记录](docs/project/progress.md#lynx-plugin-effects-pr24)
+- Seen 1× (2026-12-03)。
 
 ### DESKTOP-032 · 验收包内工具时计入首次加载耗时
 
