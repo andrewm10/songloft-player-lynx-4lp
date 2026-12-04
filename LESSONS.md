@@ -1,5 +1,26 @@
 # Lynx 客户端开发经验
 
+### 内嵌 Web 更新检查可直接读取发布附件
+
+- [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613) 的 v2.13.14 Docker 完整版在 Docker Chromium 中收到模拟 GitHub Releases REST 429，关于页显示限流。内嵌 Web 通过同源接口读取固定通道的发布附件，再校验清单及部署包。回归同时覆盖跨通道和缺少部署包。Seen 1× (2026-12-04)。 [验证记录](docs/project/progress.md#issue-613-web-update)
+
+### 验证 Android WebView 文件输入时核对文件内容
+
+- XElement 4.2.0 的旧 Android 宿主点击文件输入后立即触发取消事件。通过原服务扩展点安装系统选择器后，Android 14 模拟器在常规文件与内容访问关闭的情况下，仍可借临时 URI 授权把用户所选文档交给网页。验收从真实插件回传文件名和内容，同时覆盖取消后重选及多选。Seen 1× (2026-12-04)。 [验证记录](docs/project/progress.md#issue-615-android-plugin-file-picker)
+
+### 用连续偏移和实际歌曲行验证滚动
+
+- 千首歌单跳页尾时，逐次请求 20 首需要 50 页。首屏仍取 20 首，后续按 100 首追加。Web 拖动按帧合并预览，松手后按歌曲定位。可见行和目标确认在 Web Core 的一次调用内读取实际几何。
+- 播放队列的快速滚轮可能先移动视口，再收到后台线程补上的曲目行。验证时采样每次偏移下的可见行，覆盖连续甩动和反向滚动。用有界的前后缓冲和稳定的行组件减少空白与重复渲染。Seen 1× (2026-12-04)。 [验证记录](docs/project/progress.md#long-list-scrolling)
+- 同次复测分别记录接口、整段手势和松手到歌曲可见的时间。逐页渲染和重复创建 SVG Blob 在本机都能拖长总耗时。松手后有界补页，同一图标复用地址，只在目标附近检查实际行，避免用全列表几何查询干扰测量。 [复测记录](docs/project/progress.md#playlist-seek-follow-up)
+- 万首复测显示，放大续页仍会把所有前置歌曲交给界面。直接读目标附近的有限页后，验收要核对绝对歌曲序号、过期请求以及向上补页后的可见锚点。 [远跳验证](docs/project/progress.md#playlist-direct-seek)
+- 同次 Android 复测发现，浏览器通过的 `Array.at` 查找和向原生 SVG 传空 `src` 都需要实际宿主验证。使用数组下标和独立的原生/Web SVG 模板，回归检查目标请求、实际歌曲与运行日志。 [原生验证](docs/project/progress.md#playlist-direct-seek)
+
+### 用实际文档确认 Web 主线程 iframe 已就绪
+
+- [songloft-org/songloft#614](https://github.com/songloft-org/songloft/issues/614) 的真机报告停在 `mts-not-ready`。Docker Chrome 121 在 HTTPS 下使用脚本哈希策略，拦截了 Lynx `ff1cc86f` 的 iframe 内联握手脚本，复现同一阶段，应用 bundle 未收到请求。原 iPhone 的触发条件待确认。
+- 监听 iframe 的 `load`，并读取预期文档的标记后再启动 bundle。拦截或空白文档也可能触发 `load`，所以用不含标记的文档核对诊断和 bundle 请求。Seen 1× (2026-12-04)。[验证记录](docs/project/progress.md#issue-614-web-mts)
+
 ### 刷新令牌的临时故障应保留会话
 
 - [songloft-org/songloft#610](https://github.com/songloft-org/songloft/pull/610) 涉及刷新事务和错误分类。客户端基线 `87b5b681` 在任意刷新异常后清除凭证。用实际 API client 和模拟 transport 验证，刷新 401 清除凭证，500 和网络错误保留凭证，下一次请求可以刷新并重试。Seen 1× (2026-12-04)。
@@ -416,6 +437,8 @@
 - 规则与 Done right：直播按当前台无限、有上限间隔地重连，不消费队列和歌曲计数；四端明确发送用户 play/pause 命令，暂停/停止同时取消定时器和在途加载。实际结果、源码指纹、最终提交与平台边界见 [验证记录](docs/project/issue-531.md)。
 - Seen 1× (2026-10-20)。状态：经验；CI/开发包以最终同 SHA 交付为准。
 - 同一事故发布补审：原生事件新增后还须更新 `updates/native-contract.json` 的必需能力；只提示安装新壳，自动更新仍可能把 JS 装进缺少事件的旧壳。`audio.remoteIntent.v1` 的签名清单与不可变快照门控回归见同一记录；不增加 Seen。
+- Web FLV 后续（2026-12-04）：正常 EOF、连接仍打开但不再产帧、用户暂停需要分别验证。Chrome 的受控流跨过一次 EOF 和一次卡流，期间显示加载图标，恢复后实际解码新帧。稳定播放后重置该连接累积的退避，保留短连接连续失败的延迟。 [#579 验证](docs/project/progress.md#issue-579-radio-recovery)
+- 同轮审核：重连销毁解封装器时保留同一电台的全屏显示意图。播放器库脚本请求跟随加载生命周期，超时后移除旧脚本并使用新地址重试。Chrome 中挂起首个脚本请求，核对新请求起播。全屏卡流重连后核对视频可见且解码帧恢复增长。 [#579 验证](docs/project/progress.md#issue-579-radio-recovery)
 
 ### SDK-001：SDK 对齐必须覆盖分发、模型转换和双向传输
 

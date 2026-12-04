@@ -1,5 +1,121 @@
 # 进展与交接（PROGRESS）
 
+<a id="issue-579-radio-recovery"></a>
+
+## 2026-12-04 · #579 批量识别与 Web FLV 重连 / Bulk detection and Web FLV recovery
+
+基于 Songloft `9438eb04`、Lynx `59e0b709` 的本地候选。批量切回自动时，十条延迟源在约 5.4 秒全部识别，四条公开源在约 4.2 秒全部识别。前台 Docker Chrome 121 播放受控 FLV，连续两次正常 EOF 后分别约 1.9 秒和 1.8 秒发起新请求。连接保持但停止供帧时显示加载图标，随后重新请求并解码新帧。点击暂停取消在途流。`make check`、`make sqlc-verify`、Lynx 双产物构建、`pnpm exec tsc -b` 和 136 项定向测试通过。两项 Web 宿主回归在旧源码分别因缺少加载状态和起播超时失败。正式发布和原生设备未验证。 [songloft-org/songloft#579](https://github.com/songloft-org/songloft/issues/579)
+
+Local candidate based on Songloft `9438eb04` and Lynx `59e0b709`. Bulk Auto recognized ten delayed sources in about 5.4 seconds and four public sources in about 4.2 seconds. Foreground Docker Chrome 121 requested a new controlled FLV stream about 1.9 and 1.8 seconds after consecutive clean EOFs. When a connection stopped producing frames while it stayed open, the client showed a loading icon, made another request, and decoded new frames. Clicking pause canceled the active stream. `make check`, `make sqlc-verify`, both Lynx build targets, `pnpm exec tsc -b`, and 136 focused tests passed. Two Web host regressions failed on the baseline at the missing loading state and startup timeout. Release and native devices were unverified. [songloft-org/songloft#579](https://github.com/songloft-org/songloft/issues/579)
+
+审核补修在相同基线的工作树复测。真实后端同时收到三个八台批次，接纳的一批在约 2.55 秒完成，另外两批约 4 毫秒返回 503 并保留原模式和视频设置。定向测试也覆盖取消和源探测期间的手动修改。Docker Chrome 121 挂起首次 `mpegts.js` 请求，超时后新地址加载成功并起播。进入全屏后让源保持连接但停止产帧，重连后全屏路由仍在，视频重新显示并解码出新画面。后端全量检查、定向竞态检查、Lynx 双产物构建和 136 项定向测试均通过。
+
+The follow-up used the same baselines. With three simultaneous batches of eight stations against the local backend, one completed in about 2.55 seconds. The other two returned HTTP 503 in about 4 ms and preserved their original modes and video flags. Focused tests cover cancellation and a manual edit during probing. Docker Chrome 121 held the first `mpegts.js` request open. The new URL loaded after the timeout and playback started. A controlled full-screen stream then stopped delivering frames while the connection stayed open. The client reconnected, stayed on the fullscreen route and displayed newly decoded frames. The full backend check, focused race checks, both Lynx build targets, and 136 focused tests passed.
+
+<a id="issue-613-web-update"></a>
+
+## 2026-12-04 · #613 内嵌 Web 更新检查 / Embedded Web update checks
+
+关于页的内嵌 Web 客户端检查通过同源 API 读取固定 Lynx 发布仓库的 `version.json`，校验当前通道和内嵌部署包。后端检查独立显示结果，失败时可在原页面重试。 [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613)
+
+About checks the embedded Web client through a same-origin API that reads `version.json` from the fixed Lynx release repository. It verifies the current channel and the embedded deployment package. The backend check shows its own result and offers an in-place retry after a failure. [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613)
+
+本地验证基于主仓库 `b8cb2e43` 和 Lynx `15355987`，Linux amd64、Go 1.26.0、Node 22.17.1、Docker Chromium 121。正式发布的 v2.13.14 完整版容器收到模拟 GitHub REST 429，实际点击关于页后显示限流。旧代码下，两个定向回归分别在限流和缺失后端重试入口处失败。候选未提交源码差异的 SHA-256 前缀为后端生产代码 `83f86959fdc4` 和 Lynx `f039c594c35a`。`pnpm exec tsc -b`、`pnpm run build` 的 Lynx/Web 双产物、`pnpm test` 的 4,058 项和 `pnpm run test:release` 的 95 项均通过。`go test ./...`、`go test -tags lite ./...` 和 `go vet -tags lite ./...` 通过，三个发布清单回归通过 race 检查。
+
+Local verification used backend baseline `b8cb2e43` and Lynx baseline `15355987` on Linux amd64 with Go 1.26.0, Node 22.17.1, and Docker Chromium 121. Clicking the About control in the published v2.13.14 full Docker image showed the simulated GitHub REST 429. Two focused regressions failed on the old code at the rate limit and the missing backend retry control, respectively. SHA-256 prefixes for the uncommitted diffs were `83f86959fdc4` for backend production code and `f039c594c35a` for Lynx source. `pnpm exec tsc -b`, both bundle targets in `pnpm run build`, 4,058 cases in `pnpm test`, and 95 checks in `pnpm run test:release` passed. `go test ./...`, `go test -tags lite ./...`, and `go vet -tags lite ./...` passed, as did three release manifest regressions under the Go race detector.
+
+用候选的 Go 全量二进制和内嵌 Web 产物在同一 Docker 镜像中启动，部署在 `/music/`。正式版和 dev 的实际发布附件均通过同源接口返回 200，接口对无登录请求返回 401，对无效通道返回 400。Chromium 保持同一 429 拦截规则，按下客户端检查后只访问同源清单，显示正式通道没有更新。截断后端清单连接使自动检查返回 500，点击后端重试后返回 200 并显示 2.13.14 已是最新，客户端结果仍可见。原生设备、实际在线升级和远程 CI 待验证。
+
+The candidate full Go binary with its embedded Web build ran in the same Docker image under `/music/`. The same-origin endpoint returned HTTP 200 for genuine stable and dev attachments, 401 for an unauthenticated request, and 400 for an unsupported channel. With the same Chromium 429 interception rule in place, the client check used the same-origin manifest and reported no newer stable release. A truncated backend manifest response produced HTTP 500. Clicking the backend retry produced HTTP 200 and showed 2.13.14 as up to date, with the client result still visible. Native devices, an actual online upgrade, and remote CI remain unverified.
+
+<a id="issue-615-android-plugin-file-picker"></a>
+
+## 2026-12-04 · #615 Android 插件文件选择 / Android plugin file selection
+
+XElement 4.2.0 的默认 Android WebView 只安装了 WebViewClient，插件的 HTML 文件输入缺少文件选择回调。Android 宿主现在通过 XElement 的服务扩展点接入系统文档选择器。它将所选文档以带临时读取授权的 URI 交回发起请求的 WebView，支持单选、多选和取消，沿用插件原有的页面加载和消息桥。
+
+The default Android WebView in XElement 4.2.0 installs a WebViewClient and leaves the HTML file chooser callback unset. The Android host now opens the system document picker through XElement's service provider hook. It returns the selected documents with transient URI read grants to the WebView that requested them, supports single selection, multiple selection, and cancellation, and uses the existing page loading and message bridge.
+
+基线 APK 点击文件输入后直接收到取消事件，Android 选择器没有打开。修复版在同一 Android 14 模拟器和临时 Go 服务上弹出系统选择器，验证了取消后再次选择、按 MIME 类型筛选、无类型限制、单选和多选。插件读取了测试文件的完整内容，并发回服务端核对。选择器打开时离开插件页，迟到的结果没有带回文件。WebView 常规的文件与内容访问仍保持关闭。
+
+Tapping the file input on the baseline APK generated a cancel event immediately without opening Android's picker. The candidate opened the picker on the same Android 14 emulator against a temporary Go server. The comparison covered reopening after cancellation, filtered and unrestricted file types, single selection, and multiple selection. The plugin read the fixture files and sent their contents back for comparison. Leaving the plugin while the picker was open discarded the late selection. General WebView file and content access remain disabled.
+
+基线为 Songloft `a56232d` 与 Lynx `75ed657b`。候选 Android 源码差异 SHA-256 为 `41292b37e4b36b6a073ee3663d74464003b1086e01c3bd2e1bca38bc6f3f700b`。Linux x86_64、JDK 21、Android 14 模拟器（arm64 转译，WebView 113.0.5672.136）。Android Debug 构建、69 项 JVM 测试、39 项相关 Vitest、TypeScript 与 Lynx/Web 双产物构建均通过。真机、正式 Bundle APK 和远程 CI 待验证。
+
+The baselines were Songloft `a56232d` and Lynx `75ed657b`. The candidate Android source diff SHA-256 was `41292b37e4b36b6a073ee3663d74464003b1086e01c3bd2e1bca38bc6f3f700b`. Verification used Linux x86_64, JDK 21, and an Android 14 emulator with arm64 translation and WebView 113.0.5672.136. The Android Debug build, 69 JVM tests, 39 relevant Vitest cases, TypeScript checking, and both Lynx and Web bundle builds passed. Physical devices, the release Bundle APK, and remote CI are pending.
+
+<a id="playlist-direct-seek"></a>
+
+## 2026-12-04 · 超长歌单直接定位 / Direct seeks in long playlists
+
+歌单滑块松手后，远处目标直接向服务器取附近 100 首。靠近已加载区间时仍连续补页。页面显示歌曲在整个歌单中的序号，向上补页后恢复原先的可见起始行，向下继续按现有分页规则加载。切换搜索、排序、歌单或更新拖动目标时，旧请求的结果不能切走当前视口。
+
+Releasing the playlist slider over a distant target fetches 100 tracks near it directly. Nearby seeks still extend the loaded interval. Row numbers refer to the whole playlist. Prepending an earlier page restores the previously visible first row, and scrolling down continues pagination. Late requests cannot move the viewport after a search, sort, playlist change, or newer seek.
+
+Docker Chromium 121 与临时 Go 服务使用千首和万首合成歌单。单组鼠标对照中，松手前后合计的首次跳转耗时分别从 2.94 秒降至 1.07 秒、从 28.44 秒降至 1.02 秒。万首样本首屏后的请求由十批共 9,978 首降到 offset 9900 的一批 100 首，最终包复测用时 1.49 秒。中段跳转后实际向上补页，视口第一首保持在第 6,588 首，继续向上看到第 6,556 首，随后向下正常补页。基线和候选均检查了实际歌曲行。
+
+Docker Chromium 121 used a temporary Go service with synthetic 1,000- and 10,000-track playlists. One mouse comparison per size measured the cold gesture from press to a visible destination. The times moved from 2.94s to 1.07s and from 28.44s to 1.02s respectively. After the first visible page, the 10,000-track seek went from ten requests for 9,978 tracks to a single 100-track request at offset 9900. A repeat on the final bundle took 1.49s. A separate mid-list jump prepended an earlier page and kept track 6,588 as the first visible row. Continuing upward showed track 6,556, and scrolling down paged forward. The comparisons checked rendered tracks.
+
+Android 14 x86_64 模拟器用实际滑轨点选后显示第 6,507 首。早期候选在原生发请求前报错，改用数组下标取末页。原生 SVG 模板只传 `content`，Web 模板使用图像 URL。模拟器修复后采样日志没有再出现空 `src` 错误。真机和远程 CI 本轮待验。
+
+Touching the track in the Android 14 x86_64 emulator brought track 6,507 into view. An early native bundle failed before sending the request, so the final code reads the last page by array index. The native SVG template passes `content` and the Web template uses an image URL. The final emulator log sample had no null-`src` errors. Physical devices and remote CI were not run.
+
+该对照测量的是首次跳转。逐页浏览到所有歌曲均已加载时，拖动仍使用已加载列表的渲染路径。Linux x86_64、Node 22.17.1、Go 1.26.0，Songloft `8484153`、Lynx `1ce1a6fd`，源码和测试差异 SHA-256 `541dc7e4f697e6ac138aee2e426a0dbf2a69daa34d5dffd0f5be1e598179d709`。`pnpm exec tsc -b`、Lynx/Web 生产构建、独立与嵌入 Web 打包、`pnpm test --maxWorkers=5`（4,056 项）和 `pnpm run test:release`（95 项）均通过。隔离变体分别重现了目标页偏移错误和缺少 `Array.at` 时的异常。
+
+The comparison measures a cold seek. A playlist already loaded in full by ordinary paging still uses the loaded-list rendering path during a drag. Verification used Linux x86_64, Node 22.17.1, Go 1.26.0, Songloft `8484153`, Lynx `1ce1a6fd`, and source and test diff SHA-256 `541dc7e4f697e6ac138aee2e426a0dbf2a69daa34d5dffd0f5be1e598179d709`. Type checking, both production bundles, both Web packages, `pnpm test --maxWorkers=5` (4,056 tests), and `pnpm run test:release` (95 checks) passed. Isolated variants reproduced the incorrect target-page offset and the exception on a runtime without `Array.at`.
+
+<a id="playlist-seek-follow-up"></a>
+
+## 2026-12-04 · 歌单滑块补页和 Web 渲染 / Playlist seek paging and Web rendering
+
+沿用下节的千首合成歌单。接口日志显示旧版十次续页总共约 80ms，其间客户端逐页处理数据、提交列表，再请求下一页。Chrome 主线程采样还显示每个内置歌曲行图标分配独立 SVG Blob。现在松手才补页，每次最多补 1,000 首并保留请求顺序，普通分页仍为首屏 20 首、续页 100 首。Web 复用相同内置图标的 SVG 地址，预览偏移在输入回调中提交，松手时依照歌曲行校准。
+
+The synthetic 1,000-track fixture from the next section reproduced both delays. On localhost, the ten continuation requests took about 80ms combined. The client processed each page and committed the list between requests. Chrome main-thread sampling also showed separate SVG Blob allocations for row icons. The slider now requests up to 1,000 tracks per batch on release and keeps them in order. Ordinary paging still starts with 20 tracks and continues with 100. Web reuses a stable URL for identical built-in icons and sends the preview offset from the input callback before resolving the actual row on release.
+
+Docker Chromium 121 对同一数据顺序跑四组鼠标对照，含最终生产包复核。每次尝试发送 20 个按 22ms 间隔计划的拖动点，以实际渲染的第 1,000 首进入视口为完成条件。冷拖动中位数从 4.84s 降至 2.12s，松手到完成从 3.56s 降至 1.66s。首屏后的请求从十次降到一次（offset 20、limit 980）。已加载拖动中位数从 1.82s 降至 1.46s，松手到完成从 237ms 降至 155ms，候选仍观察到约 290ms 的滚动更新间隔。旧版在松手前就逐页加载，个别样本在松手后等待较短，因此另记完整手势时间。最终可见歌曲与内置图标加载均已核对。
+
+Docker Chromium 121 ran four sequential mouse comparisons on the same fixture, including a repeat on the final production bundle. Each sweep scheduled 20 moves at 22ms intervals and finished when the rendered last track entered the viewport. The median cold sweep fell from 4.84s to 2.12s, with release-to-visible time dropping from 3.56s to 1.66s. Continuation requests fell from ten to one after the first page (offset 20, limit 980). The median loaded sweep fell from 1.82s to 1.46s and release-to-visible time from 237ms to 155ms. The candidate still showed a scroll-update gap of about 290ms. The baseline began paging before release, which shortened the post-release wait in some samples. The final track and built-in icon rendering were verified.
+
+最终嵌入构建在 390px 视口实际触控，从第 1 首拖到第 1,000 首、反向回到第 3 首附近，再回到末尾。拖动补页、普通分页、刷新保持已加载范围和图标 URL 均有定向回归。隔离变体重新启用拖动即时补页、固定小续页及旧图标行为，各自命中预期断言。
+
+Real touch in a 390px viewport moved the final embedded build from the first track to track 1,000, back to around track 3, and to the end again. Focused regressions cover seek batching, ordinary paging, retaining the loaded range on refresh, and icon URLs. Isolated variants restored paging during the gesture, fixed-size continuation pages, and old icon rendering, and failed the corresponding assertions.
+
+验证对象为 Songloft `8484153`、Lynx `1ce1a6fd`，源码和测试差异 SHA-256 为 `0cb2a8fb3164f1f2f408959a94779fa564f6e95cd561bc29fc2aa2a4437d64e2`。Linux x86_64、Node 22.17.1、Go 1.26.0 下通过 `pnpm exec tsc -b`、Lynx/Web 生产构建、独立和嵌入 Web 打包、`pnpm test --maxWorkers=5`（4,055 项）及 `pnpm run test:release`（95 项）。独立版验证了登录页加载，歌单操作在嵌入 Web 验证。原生设备和远程 CI 本轮 Not run。
+
+Verification target (Linux x86_64, Node 22.17.1, Go 1.26.0, December 4, 2026) was Songloft `8484153`, Lynx `1ce1a6fd`, and source and test diff SHA-256 `0cb2a8fb3164f1f2f408959a94779fa564f6e95cd561bc29fc2aa2a4437d64e2`. Type checking, both production bundles, both Web packages, `pnpm test --maxWorkers=5` (4,055 tests), and `pnpm run test:release` (95 checks) passed. Standalone Web loaded the sign-in page. Playlist interaction was verified in embedded Web. Native-host device tests and remote CI were Not run for the follow-up.
+
+<a id="long-list-scrolling"></a>
+
+## 2026-12-04 · 曲库、歌单与播放队列滚动 / Library, playlist, and queue scrolling
+
+基线为 Lynx `1ce1a6fd` 与 Songloft `8484153`。在真实临时 Go 后端放入 1,000 首合成歌曲，Docker Chromium 121 拖到歌单末尾，续页请求由每页 20 首改为 100 首，完整读取由 50 次减为 11 次。Web 滑块按帧保留最新预览偏移，松手用歌曲位置校准。Web Core 同次读取可见行与目标的实际几何，可确认变高的歌曲行。原生共享列表的滚动事件节流设为 16ms。
+
+The baseline was Lynx `1ce1a6fd` with Songloft `8484153`. Docker Chromium 121 drove a temporary Go backend with 1,000 synthetic tracks. Reaching the bottom went from 50 requests at 20 tracks per page to 11 requests with larger continuation pages. The Web slider keeps the latest preview offset per frame and resolves the actual track on release. Web Core checks both the visible row and the target geometry in one call, including taller rows. Shared native lists use a 16ms scroll-event throttle.
+
+队列对照使用 12 次 1,100px 向下滚轮和 8 次 600px 反向滚轮，共移动 13,200px 和 4,800px。旧版采到 12 个向下空白位置和 1 个反向空白位置，候选未采到空白。候选的 Web 队列在这组操作中挂载 106 行。真实曲库滚轮跨分页时有可见歌曲，歌词可以滚离并返回当前行。
+
+The queue comparison used 12 downward wheel increments of 1,100px and eight reverse increments of 600px, moving 13,200px and 4,800px respectively. The baseline showed blank rows at 12 downward positions and one reverse position. The candidate showed rows at every sampled position while mounting 106 rows on Web. The Library kept visible songs while paging, and lyrics scrolled away from and returned to the current line.
+
+独立 Web 的窄屏触控和嵌入 Web 的鼠标均拖到歌单末尾。390px 视口用真实触摸事件移动曲库、首页和设置，偏移分别从 0 到 125、88 和 125px。Android 14 / x86_64 模拟器安装的 APK 包含与最终构建 SHA-256 一致的 bundle。歌单从第 1 首拖到第 976 首附近，播放队列显示 1,000 首，快速滑动向下后反向回到第 1 首。模拟器冷加载远处目标仍需等待续页。
+
+Touch on standalone Web and mouse input on embedded Web both dragged the playlist to the bottom. A real touch gesture at a 390px viewport moved Library, Home, and Settings from zero to 125, 88, and 125px respectively. The APK installed on the Android 14 x86_64 emulator contained the final Lynx bundle, verified by SHA-256. The playlist moved from song 1 to around song 976. The 1,000-track queue scrolled forward and back to song 1. Cold seeks still waited for pages on the emulator.
+
+暂停模拟器、结束并发测试后顺序对照，桌面 Web 已加载歌单拖到页尾用时约为旧版 1.65 秒、候选 1.37 秒，候选最长两次滚动更新间隔约 0.30 秒。首次跳页尾两版均约 4 秒。该样本保留页数和交互证据，耗时会随浏览器与机器负载变化。
+
+In a sequential desktop Web run with the emulator paused and concurrent tests finished, the loaded playlist reached the bottom in about 1.65 seconds on the baseline and 1.37 seconds on the candidate. The candidate's longest interval between scroll updates was about 0.30 seconds. Cold seeks took about four seconds on both builds. Timings vary with browser and machine load.
+
+验证 / Verification (Linux x86_64, Node 22.17.1, Go 1.26.0, 2026-12-04). The local source and test diff SHA-256 is `4435949235bbe78f5da2a6e32d6beb4b2fe6779415f5851c8d8281f32492bba9`. Type checking, Lynx and Web builds, 4,051 Vitest tests, 95 release checks, and the Android debug build passed. Both new regressions failed on the baseline. Physical devices, iOS, HarmonyOS, and remote CI were Not run.
+
+<a id="issue-614-web-mts"></a>
+
+## 2026-12-04 · #614 Web 主线程启动 / Web main-thread startup
+
+用报障中的飞牛 UA 通过 HTTPS 打开独立和内嵌 Web 构建。脚本哈希策略允许宿主页脚本和运行时资源，拦截旧版 `srcdoc` 中的内联脚本。Docker Chrome 121.0.6167.85 和 macOS 26.6.2 的 WKWebView 都复现旧版 `mts-not-ready`，服务端未收到应用 bundle 请求。候选版改为在 iframe `load` 后检查文档标记。两种产物在两个宿主均加载了应用 bundle，并显示登录输入框。让测试文档缺少标记后，两宿主均显示 `mts-frame-unavailable`，服务端未收到应用 bundle 请求。飞牛 App 1.38.4 真机的触发条件仍待确认。[songloft-org/songloft#614](https://github.com/songloft-org/songloft/issues/614)
+
+The standalone and embedded Web builds ran over HTTPS with the reported FN App user agent. A script hash policy allowed host scripts and runtime assets while blocking the baseline's inline `srcdoc` script. Both Docker Chrome 121.0.6167.85 and macOS 26.6.2 WKWebView reproduced `mts-not-ready`, and the server received no app bundle request. The candidate checks the document marker on frame `load`. Both builds in both hosts fetched the bundle and rendered the sign-in inputs. With the marker omitted, both hosts displayed `mts-frame-unavailable`, and the server received no app bundle request. The trigger on the physical FN App 1.38.4 device remains unconfirmed.
+
+验证基线 / verification baseline `ff1cc86f1bd965cafb067efad24d085cbb7b619b` (Lynx), `d0165cdae4ba77c83e59b6834e69af1f281e1fb8` (Songloft), Linux x86_64, Node 22.17.1. Source and test diff SHA-256 `ecc05e1e7549fbda87c73c9367eb9cce7c5859ae0aa07da25d9cb780091dcbfc`. `tsc -b`, dual Lynx/Web build, `build:web`, 4,049 Vitest tests, and 95 release checks passed. The new diagnostics assertion failed on the baseline host and passed on the candidate. The browser fixture served the production static assets with an embedded base path. Not run on iOS 15.4, on Linux WPE WebKit 15.4 (browser download failed), or against the reporter's server.
+
 <a id="plugin-network-restriction"></a>
 
 ## 2026-12-04 · #609 插件出站设置 / Plugin outbound restriction

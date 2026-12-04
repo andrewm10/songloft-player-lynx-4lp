@@ -1,5 +1,26 @@
 # Lynx Client Development Lessons
 
+### Embedded Web can check for updates directly from release attachments
+
+- The v2.13.14 full Docker build in [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613) showed a rate-limit error in About when Docker Chromium received a simulated GitHub Releases REST 429. Embedded Web reads the fixed channel's release attachment through the same-origin API, then validates the manifest and deployment package. Regression tests also cover a manifest from the other channel and a missing deployment package. Seen 1× (2026-12-04). [Verification](docs/project/progress.md#issue-613-web-update)
+
+### Verify file contents when testing Android WebView file inputs
+
+- In the previous XElement 4.2.0 Android host, tapping a file input immediately emitted a cancel event. After adding a system picker through the existing service hook, the Android 14 emulator could return user-selected documents through transient URI grants with general file and content access disabled. The installed plugin reported selected names and contents, including multiple selection and reopening after cancellation. Seen 1× (2026-12-04). [Verification](docs/project/progress.md#issue-615-android-plugin-file-picker)
+
+### Verify scrolling with intermediate offsets and rendered tracks
+
+- Reaching the end of a 1,000-track playlist took 50 requests with 20 tracks per page. The first page still loads 20 tracks and later pages append 100. Web drag previews are coalesced by frame and release locates the actual track. Web Core reads live row positions and confirms the destination in one call.
+- Fast wheel input can move the queue viewport ahead of rows rendered by the worker. Sample rendered rows at each changed offset, including bursts and reversals. Bounded buffers in both directions and stable row components reduce blank frames and repeated rendering. Seen 1× (2026-12-04). [Verification](docs/project/progress.md#long-list-scrolling)
+- The follow-up measured API time, the entire gesture, and release-to-visible time. Rendering each page and allocating repeated SVG Blobs both added delay on localhost. Batch pages within a limit on release, reuse the URL for identical icons, and inspect rows near the destination so full-list geometry checks do not distort timings. [Follow-up verification](docs/project/progress.md#playlist-seek-follow-up)
+- The 10,000-track replay showed that larger continuation pages still send every preceding song to the UI. After fetching a bounded page near the target, verify the absolute song number, stale requests, and the scroll anchor after prepending. [Direct seek verification](docs/project/progress.md#playlist-direct-seek)
+- The Android replay showed that browser coverage did not exercise missing `Array.at` support or a null `src` in the native SVG setter. Use array indexing and separate native/Web SVG templates, and check the destination request, rendered track, and runtime log. [Native verification](docs/project/progress.md#playlist-direct-seek)
+
+### Verify the Web main-thread frame by reading its document
+
+- The device report for [songloft-org/songloft#614](https://github.com/songloft-org/songloft/issues/614) stopped at `mts-not-ready`. Over HTTPS, a script hash policy blocked the inline frame handshake in Lynx `ff1cc86f`. Docker Chrome 121 reproduced the stage and made no app bundle request. The trigger on the original iPhone remains unconfirmed.
+- Check the document marker after the frame's `load` event before starting the bundle. A blocked or empty document can still fire `load`, so verify diagnostics and bundle requests with a document that lacks the marker. Seen 1× (2026-12-04). [Verification](docs/project/progress.md#issue-614-web-mts)
+
 ### Keep the session when refresh fails temporarily
 
 - [songloft-org/songloft#610](https://github.com/songloft-org/songloft/pull/610) changes refresh transactions and error classification. Client baseline `87b5b681` cleared credentials on every refresh exception. Tests through the real API client and a fake transport verify that a refresh 401 clears credentials, while a 500 or network error preserves them and lets the next request refresh and retry. Seen 1× (2026-12-04).
@@ -416,6 +437,8 @@ Include rule, scope, full owner/repo#number, failure/fix commit SHAs, actual val
 - Rule and Done right: Reconnect indefinitely to the current station with a capped delay, preserving queue and song counts. All four hosts explicitly send user play/pause commands; pause/stop cancel timers and pending loads. Actual results, source fingerprint, final commits and platform boundaries are in the [validation record](docs/en/project/issue-531.md).
 - Seen 1× (2026-10-20). Status: lesson; final same-SHA delivery determines CI/dev artifacts.
 - Same-incident release review: New native events also require updating capabilities in `updates/native-contract.json`. A documented full-install requirement alone still lets automatic updates install JS into shells lacking those events. Signed-manifest/immutable-snapshot regressions for `audio.remoteIntent.v1` are in the same record; Seen does not increase.
+- Web FLV follow-up (2026-12-04): Verify clean EOF, a connection that stays open without producing frames, and user pause independently. Chrome crossed one controlled EOF and one stall, showed a loading icon, and decoded new frames after recovery. Reset accumulated backoff after sustained playback and retain it across short-lived failures. [#579 verification](docs/project/progress.md#issue-579-radio-recovery)
+- Follow-up review: Preserve fullscreen intent for the same station when disposing of its demuxer during reconnection. Tie the player library request to the load lifecycle. Remove a timed-out script and retry at a new URL. In Chrome, hold the first script request open and verify playback starts from the next request. After a fullscreen stall, check that the video is visible on recovery and decoded frame counts advance. [#579 verification](docs/project/progress.md#issue-579-radio-recovery)
 
 ### SDK-001: SDK parity includes dispatch, model conversion and bidirectional transport
 

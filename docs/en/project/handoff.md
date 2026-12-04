@@ -1,5 +1,25 @@
 # Handoff (2026-10-14)
 
+## 2026-12-04 · #579 Radio detection and recovery
+
+Bulk Auto saves modes and results atomically after probing. Overlapping probe batches receive a retryable 503. Lynx Web retries a stalled player script and restores fullscreen video when reconnecting to the same station. [Verification](../../project/progress.md#issue-579-radio-recovery)
+
+## 2026-12-04 · #613 Embedded Web update checks
+
+Embedded Web checks its client channel through a same-origin API. About offers a retry after a failed backend check. The local fix ships with the backend and embedded Web together. [Verification](../../project/progress.md#issue-613-web-update)
+
+## 2026-12-04 · #615 Android plugin file selection
+
+HTML plugin pages in the Android Lynx host can open the system document picker. An Android 14 emulator verified single selection, multiple selection, reopening after cancel, and reading the selected contents. Physical devices and the release APK are pending. [Verification](../../project/progress.md#issue-615-android-plugin-file-picker)
+
+## 2026-12-04 · Library, playlist, and queue scrolling
+
+Releasing the playlist slider over a distant target fetches 100 nearby tracks, then pages in the user's scroll direction. The cold 10,000-track seek in Chrome went from 28.44s to 1.02s in one comparison. Prepending an earlier page preserved the first visible row. [Direct seek verification](../../project/progress.md#playlist-direct-seek) · [Library and queue verification](../../project/progress.md#long-list-scrolling)
+
+## 2026-12-04 · #614 Web main-thread startup
+
+Web Core checks the loaded frame document to confirm the main thread is ready. Over HTTPS in Docker Chrome and macOS WKWebView, a script hash policy left the baseline at `mts-not-ready`, while both candidate builds opened the sign-in screen. An invalid document showed its own diagnostic. FN App 1.38.4 and the physical iOS 15.4 device still need testing. [Verification](../../project/progress.md#issue-614-web-mts)
+
 ## 2026-12-04 · #609 Plugin outbound restriction
 
 Settings → Network Proxy includes the plugin restriction switch next to the shared private-network allowlist. The embedded Web build saved the switch, restored its value after reload, and saved the allowlist against a legacy API. Native device verification is pending. [Verification](../../project/progress.md#plugin-network-restriction)

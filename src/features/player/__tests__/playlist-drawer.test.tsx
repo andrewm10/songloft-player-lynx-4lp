@@ -54,7 +54,7 @@ vi.mock('../store/index.js', () => {
 })
 
 const saveApi = vi.hoisted(() => ({
-  createPlaylist: vi.fn(async () => ({ id: 42, name: 'Saved queue' })),
+  createPlaylist: vi.fn(async (_params: { name: string; requestId?: string }) => ({ id: 42, name: 'Saved queue' })),
   addSongsToPlaylist: vi.fn<(id: number, songs: number[]) => Promise<{ added: number }>>(),
   getPlaylistSongIds: vi.fn<() => Promise<number[]>>(),
 }))
@@ -132,6 +132,22 @@ test('retry survives switching drawers and resumes at the failed batch on the sa
   expect([...persisted]).toEqual(state.playlist.map(track => track.id))
 })
 
+test('retry after the create response is lost sends the same request ID', async () => {
+  saveApi.createPlaylist.mockRejectedValueOnce(new Error('response lost'))
+  saveApi.addSongsToPlaylist.mockResolvedValueOnce({ added: 3 })
+  saveApi.getPlaylistSongIds.mockResolvedValueOnce([1, 2, 3])
+  const initial = await renderDrawer()
+  await act(async () => { fireEvent.tap(initial.getByTestId('queue-save'), {}) })
+  await act(async () => { fireEvent.tap(initial.getByTestId('queue-confirm-fixture'), {}) })
+  const retry = getQueriesForElement(elementTree.root!)
+  expect(await retry.findByText('Retry saving playlist')).toBeInTheDocument()
+  await act(async () => { fireEvent.tap(retry.getByTestId('queue-save'), {}) })
+  expect(await getQueriesForElement(elementTree.root!).findByText('Save queue as playlist')).toBeInTheDocument()
+  const requestIds = saveApi.createPlaylist.mock.calls.map(([params]) => params.requestId)
+  expect(requestIds).toEqual([expect.any(String), requestIds[0]])
+  expect(saveApi.addSongsToPlaylist).toHaveBeenCalledWith(42, [1, 2, 3], expect.anything())
+})
+
 test('30,000 songs mount only a window around the current song (songloft-org/songloft#525)', async () => {
   state = {
     showPlaylistDrawer: true,
@@ -161,6 +177,19 @@ test('scrolling reaches distant rows and plays their original queue index', asyn
   fireEvent.tap(getByText('Song 20001').parentElement!, {})
   expect(playQueueIndex).toHaveBeenCalledWith(20_000)
   expect(closePlaylistDrawer).toHaveBeenCalledOnce()
+})
+
+test('small scroll steps reuse the queue window and existing rows, including across a window shift', async () => {
+  state = { ...state, playlist: Array.from({ length: 1000 }, (_, i) => song(i + 1)), currentIndex: 100 }
+  await renderDrawer()
+  titleMount.mockClear()
+  await act(async () => {
+    scrollTo(101 * 68)
+    scrollTo(103 * 68)
+  })
+  expect(titleMount).not.toHaveBeenCalled()
+  await act(async () => scrollTo(104 * 68))
+  expect(titleMount).toHaveBeenCalledTimes(4)
 })
 
 test('the last song remains reachable and scrolling back restores the first', async () => {

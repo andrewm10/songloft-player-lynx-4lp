@@ -1,5 +1,25 @@
 # 工作交接（2026-10-14）
 
+## 2026-12-04 · #579 电台识别和重连
+
+批量选自动会在探测完成后原子保存，并发探测批次会收到可重试的 503。Lynx Web 重试挂起的播放器脚本，并在同一电台重连时恢复全屏画面。 [验证记录](progress.md#issue-579-radio-recovery)
+
+## 2026-12-04 · #613 内嵌 Web 更新检查
+
+内嵌 Web 经同源 API 检查客户端通道，关于页提供后端检查失败后的重试入口。修复在本地工作树，随服务端和内嵌 Web 一起交付。 [验证记录](progress.md#issue-613-web-update)
+
+## 2026-12-04 · #615 Android 插件文件选择
+
+Android Lynx 插件网页可以打开系统文档选择器。Android 14 模拟器验证了单选、多选、取消后重选和插件读取文件内容。真机和正式包待复验。 [验证记录](progress.md#issue-615-android-plugin-file-picker)
+
+## 2026-12-04 · 曲库、歌单与播放队列滚动
+
+远处的歌单目标松手后直接取附近 100 首，再按滚动方向补页。万首歌单的 Chrome 冷跳转对照从 28.44 秒降至 1.02 秒，向前补页后保留可见首行。 [远跳验证](progress.md#playlist-direct-seek) · [曲库与队列验证](progress.md#long-list-scrolling)
+
+## 2026-12-04 · #614 Web 主线程启动
+
+Web Core 通过 iframe 已加载的文档确认主线程就绪。Docker Chrome 和 macOS WKWebView 的 HTTPS 对照中，脚本哈希策略使旧版停在 `mts-not-ready`，候选独立和内嵌产物均进入登录页。无效文档能显示独立诊断。飞牛 App 1.38.4 和 iOS 15.4 真机待验。[验证记录](progress.md#issue-614-web-mts)
+
 ## 2026-12-04 · #609 插件出站设置
 
 「设置 → 网络代理」已接入共用私网白名单的插件出站开关。内嵌 Web 实测通过开关保存、刷新后回显和旧服务端白名单保存。原生设备待验证。[验证记录](progress.md#plugin-network-restriction)
