@@ -1,7 +1,7 @@
 name: Build Android APK (Leapmotor 4LP)
 
 # 零跑车机全是 Android，本 fork 只需要安卓成品 APK。
-# 4LP 定制：① 构建期把应用内 densityDpi 固定为 1024（车机实测字体偏小的修正）；
+# 4LP 定制：① 构建期把 Lynx 密度固定为 1024 DPI（setDensity(6.4f)，车机字体偏小的修正）；
 #          ② 产物统一命名为 songloft-lynx-android-4lp.apk，和原版区分。
 # 本工作流是从上游 build-and-release.yml 中裁出的「只构建安卓」版本：
 #   保留 prepare（JS 构建 + tag/版本校验）与 android（签名 APK + 校验）两个 job；
@@ -83,9 +83,13 @@ jobs:
         with:
           name: js-bundles
       - run: node scripts/copy-bundle-android.mjs
-      - name: Pin in-app density to ${{ env.SONGLOFT_ANDROID_DPI }} (4LP)
-        # 车机字体偏小：只在 CI 的临时 checkout 里注入 densityDpi 覆盖，
-        # 不改车机系统 DPI、不影响其他 App，也不把改动提交回仓库。
+      - name: Pin Lynx density to ${{ env.SONGLOFT_ANDROID_DPI }} DPI (4LP)
+        # 车机实测字体偏小。注意：只改 Resources 的 densityDpi 对 Lynx 无效——
+        # Lynx 的屏幕密度来自 DisplayMetricsHolder，内部用 Display.getRealMetrics()
+        # 把资源密度覆盖回系统值；必须再用 LynxViewBuilder.setDensity() 传逻辑密度
+        # （DPI/160=6.4，Lynx 注释明确要求传 density 而不是 DPI）。
+        # 同时保留 attachBaseContext 资源覆盖，让 video/blur 等按 dp*density 换算的
+        # 原生模块与 Lynx 的密度保持一致。只改 CI 临时 checkout，不提交回仓库。
         # 锚点缺失或命中多处直接失败，避免产出“看着正常但字体没变大”的包。
         run: |
           set -euo pipefail
@@ -94,48 +98,60 @@ jobs:
           import sys
           from pathlib import Path
 
-          DPI = os.environ["SONGLOFT_ANDROID_DPI"]
-          MARKER = "// 4lp: fixed densityDpi"
+          DPI = int(float(os.environ["SONGLOFT_ANDROID_DPI"]))
+          DENSITY = ("%.4f" % (DPI / 160.0)).rstrip("0").rstrip(".")
+          CTX_MARKER = "// 4lp: fixed densityDpi"
+          LYNX_MARKER = "// 4lp: lynx density"
 
           def fail(message):
               print(f"::error::{message}", file=sys.stderr)
               raise SystemExit(1)
 
-          def inject(path, anchor, kotlin):
+          def inject(path, anchor, block, marker):
               target = Path(path)
               if not target.is_file():
                   fail("missing target: " + path)
               text = target.read_text(encoding="utf-8")
-              if MARKER in text:
-                  print("[unchanged] " + path)
+              if marker in text:
+                  print("[unchanged] " + path + " (" + marker + ")")
                   return
               count = text.count(anchor)
               if count != 1:
-                  fail("%s anchor count=%d, expected 1" % (path, count))
-              target.write_text(text.replace(anchor, anchor + "\n" + kotlin + "\n", 1), encoding="utf-8")
-              print("[patched] " + path + " densityDpi=" + DPI)
+                  fail("%s anchor count=%d, expected 1: %r" % (path, count, anchor))
+              target.write_text(text.replace(anchor, anchor + "\n" + block, 1), encoding="utf-8")
+              print("[patched] " + path + " (" + marker + ")")
 
-          inject(
-              "android/app/src/main/java/org/songloft/lynx/MainActivity.kt",
-              "class MainActivity : Activity() {",
-              """    """ + MARKER + """
-              override fun attachBaseContext(newBase: android.content.Context) {
-                  val config = android.content.res.Configuration(newBase.resources.configuration)
-                  config.densityDpi = """ + DPI + """
-                  super.attachBaseContext(newBase.createConfigurationContext(config))
-              }""",
+          MAIN = "android/app/src/main/java/org/songloft/lynx/MainActivity.kt"
+          APP = "android/app/src/main/java/org/songloft/lynx/SongloftApplication.kt"
+
+          ctx_block = (
+              "    " + CTX_MARKER + "\n"
+              "    override fun attachBaseContext(newBase: android.content.Context) {\n"
+              "        val config = android.content.res.Configuration(newBase.resources.configuration)\n"
+              "        config.densityDpi = " + str(DPI) + "\n"
+              "        super.attachBaseContext(newBase.createConfigurationContext(config))\n"
+              "    }\n"
           )
 
-          inject(
-              "android/app/src/main/java/org/songloft/lynx/SongloftApplication.kt",
-              "class SongloftApplication : Application() {",
-              """    """ + MARKER + """
-              override fun attachBaseContext(base: android.content.Context) {
-                  val config = android.content.res.Configuration(base.resources.configuration)
-                  config.densityDpi = """ + DPI + """
-                  super.attachBaseContext(base.createConfigurationContext(config))
-              }""",
+          app_ctx_block = (
+              "    " + CTX_MARKER + "\n"
+              "    override fun attachBaseContext(base: android.content.Context) {\n"
+              "        val config = android.content.res.Configuration(base.resources.configuration)\n"
+              "        config.densityDpi = " + str(DPI) + "\n"
+              "        super.attachBaseContext(base.createConfigurationContext(config))\n"
+              "    }\n"
           )
+
+          lynx_block = (
+              "        " + LYNX_MARKER + " = " + DENSITY + " (DPI " + str(DPI) + " / 160)\n"
+              "        viewBuilder.setDensity(" + DENSITY + "f)\n"
+              '        android.util.Log.i("Songloft-4LP", "Lynx density pinned: dpi='
+              + str(DPI) + " density=" + DENSITY + '")\n'
+          )
+
+          inject(MAIN, "class MainActivity : Activity() {", ctx_block, CTX_MARKER)
+          inject(APP, "class SongloftApplication : Application() {", app_ctx_block, CTX_MARKER)
+          inject(MAIN, "val viewBuilder = LynxViewBuilder()", lynx_block, LYNX_MARKER)
           PY
       - uses: actions/setup-java@v4
         with:
@@ -173,6 +189,12 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk songloft-lynx-android-4lp.apk
           python3 scripts/verify-package.py android songloft-lynx-android-4lp.apk .build/version.json
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose songloft-lynx-android-4lp.apk
+          # 硬校验：注入的密度标记必须真的进了 APK，否则字体修正会静默失效。
+          if ! unzip -p songloft-lynx-android-4lp.apk 'classes*.dex' | grep -a "Lynx density pinned" >/dev/null; then
+            echo "::error::APK 内未找到 Lynx 密度注入标记，4LP 字体修正没有生效"
+            exit 1
+          fi
+          echo "4LP density patch present in APK"
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
