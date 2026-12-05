@@ -1,9 +1,10 @@
 name: Build Android APK (Leapmotor 4LP)
 
 # 零跑车机全是 Android，本 fork 只需要安卓成品 APK。
-# 4LP 定制：① 构建期把 Lynx 密度固定为 1024 DPI（setDensity(6.4f)，车机字体偏小的修正）；
+# 4LP 定制：① 构建期按倍率放大 Lynx 密度（运行时读系统原始 density × SCALE），
+#             解决车机字体偏小；只改 SONGLOFT_DPI_SCALE 一个数即可整体调节；
 #          ② 产物命名为 songloft-lynx-android-4lp-v<版本号>.apk，和原版区分且便于多版本共存；
-#          ③ 插件 H5 页面（原生 <webview>）按同一目标密度整体缩放，
+#          ③ 插件 H5 页面（原生 <webview>）按同一倍率整体缩放，
 #             因为 WebView 的 CSS 像素不吃 Lynx 的 density（详见 prepare 里的注入步骤）。
 # 本工作流是从上游 build-and-release.yml 中裁出的「只构建安卓」版本：
 #   保留 prepare（JS 构建 + tag/版本校验）与 android（签名 APK + 校验）两个 job；
@@ -29,8 +30,10 @@ concurrency:
 env:
   SONGLOFT_BUILD_METADATA: ${{ github.workspace }}/.build/version.json
   SONGLOFT_TEST_BRIDGE: "false"
-  # 车机实测：把应用内 densityDpi 固定为 1024 后字体大小合适。
-  SONGLOFT_ANDROID_DPI: "1024"
+  # 4LP 字号倍率：运行时读取车机原始 density，再乘这个倍率。
+  # 1.0 = 原始大小；车机屏幕大、观看距离远，建议 1.2~1.8。
+  # 旧版写死 1024 DPI（约 6.4x）实测过大，已改为倍率制。
+  SONGLOFT_DPI_SCALE: "1.5"
 
 jobs:
   prepare:
@@ -53,14 +56,13 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Zoom plugin webviews to ${{ env.SONGLOFT_ANDROID_DPI }} DPI (4LP)
+      - name: Zoom plugin webviews by ${{ env.SONGLOFT_DPI_SCALE }}x (4LP)
         # 为什么必须改这里：插件（如洛雪音乐）是第三方 H5，由原生 <webview> 承载。
         # WebView 的 CSS 像素由它自己的 devicePixelRatio 换算，Lynx 的 setDensity()
         # 只管 Lynx 视图，所以主界面字号正常了、插件页面照样小。
-        # 做法：在插件 WebView 加载完成时注入一段"整体缩放"脚本，倍数按
-        #   目标逻辑密度(DPI/160) / WebView 实际 DPR
-        # 现算，与主界面观感一致；zoom 是等比放大（含控件），不会像 text-zoom
-        # 只放大文字而把文字挤出版面。
+        # 做法：在插件 WebView 加载完成时注入一段"整体缩放"脚本，倍率直接用
+        #   SONGLOFT_DPI_SCALE，与主界面同源；zoom 是等比放大（含控件），
+        #   不会像 text-zoom 那样只放大文字而把文字挤出版面。
         # 注入位置必须是 prepare（只有这里构建 JS bundle）；android job 直接复用产物。
         # 只改 CI 临时 checkout，不提交回仓库；锚点缺失或重复立即失败。
         run: |
@@ -70,8 +72,11 @@ jobs:
           import sys
           from pathlib import Path
 
-          DPI = int(float(os.environ["SONGLOFT_ANDROID_DPI"]))
-          DENSITY = ("%.4f" % (DPI / 160.0)).rstrip("0").rstrip(".")
+          SCALE = float(os.environ["SONGLOFT_DPI_SCALE"])
+          if not (0.5 <= SCALE <= 4.0):
+              print(f"::error::SONGLOFT_DPI_SCALE out of range [0.5, 4.0]: {SCALE}", file=sys.stderr)
+              raise SystemExit(1)
+          SCALE_STR = ("%.4f" % SCALE).rstrip("0").rstrip(".")
 
           MODULE = Path("src/features/jsplugin/domain/plugin-zoom-4lp.ts")
           FRAME = Path("src/features/jsplugin/widgets/HtmlPluginFrame.tsx")
@@ -91,18 +96,18 @@ jobs:
            * android.webkit.WebView，CSS 像素由 WebView 自己的 devicePixelRatio 换算，
            * 与 Lynx 的 density 无关——所以主界面字号正常了，插件页面依然很小。
            *
-           * 倍数 = 目标逻辑密度 / WebView 实际 DPR，页面加载后整体 zoom（等价浏览器
-           * Ctrl+滚轮）：字体与控件等比放大，不会像 text-zoom 那样只放大文字而挤压版面。
+           * 缩放倍率与 Lynx 主界面同源（SONGLOFT_DPI_SCALE），页面加载后整体 zoom
+           * （等价浏览器 Ctrl+滚轮）：字体与控件等比放大，不会像 text-zoom 那样
+           * 只放大文字而挤压版面。
            */
-          const TARGET_DENSITY = __DENSITY__
-          const MIN_ZOOM = 1
-          const MAX_ZOOM = 3.5
+          const SCALE = __SCALE__
+          const MIN_ZOOM = 0.75
+          const MAX_ZOOM = 3
 
           export const PLUGIN_ZOOM_SCRIPT = `(function () {
             if (window.__songloft4lpZoom) return
             window.__songloft4lpZoom = 1
-            var dpr = window.devicePixelRatio || 0
-            var zoom = dpr > 0 ? ${TARGET_DENSITY} / dpr : ${MIN_ZOOM}
+            var zoom = ${SCALE}
             if (!isFinite(zoom) || zoom < ${MIN_ZOOM}) zoom = ${MIN_ZOOM}
             if (zoom > ${MAX_ZOOM}) zoom = ${MAX_ZOOM}
             var apply = function () {
@@ -124,11 +129,11 @@ jobs:
               print("[unchanged] " + str(MODULE))
           else:
               MODULE.parent.mkdir(parents=True, exist_ok=True)
-              source = TEMPLATE.replace("__DENSITY__", DENSITY)
+              source = TEMPLATE.replace("__SCALE__", SCALE_STR)
               MODULE.write_text(source, encoding="utf-8")
-              if "TARGET_DENSITY = " + DENSITY not in source:
-                  fail("plugin zoom module guard failed: density not substituted")
-              print("[created] " + str(MODULE) + " density=" + DENSITY)
+              if "const SCALE = " + SCALE_STR not in source:
+                  fail("plugin zoom module guard failed: scale not substituted")
+              print("[created] " + str(MODULE) + " scale=" + SCALE_STR)
 
           text = FRAME.read_text(encoding="utf-8")
           if FRAME_MARKER in text:
@@ -203,11 +208,13 @@ jobs:
         with:
           name: js-bundles
       - run: node scripts/copy-bundle-android.mjs
-      - name: Pin Lynx density to ${{ env.SONGLOFT_ANDROID_DPI }} DPI (4LP)
+      - name: Scale Lynx density by ${{ env.SONGLOFT_DPI_SCALE }} (4LP)
         # 车机实测字体偏小。注意：只改 Resources 的 densityDpi 对 Lynx 无效——
         # Lynx 的屏幕密度来自 DisplayMetricsHolder，内部用 Display.getRealMetrics()
-        # 把资源密度覆盖回系统值；必须再用 LynxViewBuilder.setDensity() 传逻辑密度
-        # （DPI/160=6.4，Lynx 注释明确要求传 density 而不是 DPI）。
+        # 把资源密度覆盖回系统值；必须再用 LynxViewBuilder.setDensity() 传逻辑密度。
+        # 因此这里不再写死 DPI，而是在运行时读系统原始 density，统一乘 SCALE：
+        #   Resources.getSystem().displayMetrics.density（未受本 App 覆盖影响）
+        # 这样 1.0 = 原始大小，改 SCALE 一个数就能整体调节，不受具体机型 DPI 影响。
         # 同时保留 attachBaseContext 资源覆盖，让 video/blur 等按 dp*density 换算的
         # 原生模块与 Lynx 的密度保持一致。只改 CI 临时 checkout，不提交回仓库。
         # 锚点缺失或命中多处直接失败，避免产出“看着正常但字体没变大”的包。
@@ -218,10 +225,13 @@ jobs:
           import sys
           from pathlib import Path
 
-          DPI = int(float(os.environ["SONGLOFT_ANDROID_DPI"]))
-          DENSITY = ("%.4f" % (DPI / 160.0)).rstrip("0").rstrip(".")
-          CTX_MARKER = "// 4lp: fixed densityDpi"
-          LYNX_MARKER = "// 4lp: lynx density"
+          SCALE = float(os.environ["SONGLOFT_DPI_SCALE"])
+          if not (0.5 <= SCALE <= 4.0):
+              print(f"::error::SONGLOFT_DPI_SCALE out of range [0.5, 4.0]: {SCALE}", file=sys.stderr)
+              raise SystemExit(1)
+          SCALE_STR = ("%.4f" % SCALE).rstrip("0").rstrip(".")
+          CTX_MARKER = "// 4lp: scaled densityDpi"
+          LYNX_MARKER = "// 4lp: lynx density scale"
 
           def fail(message):
               print(f"::error::{message}", file=sys.stderr)
@@ -244,11 +254,21 @@ jobs:
           MAIN = "android/app/src/main/java/org/songloft/lynx/MainActivity.kt"
           APP = "android/app/src/main/java/org/songloft/lynx/SongloftApplication.kt"
 
+          # Resources.getSystem() 读的是系统全局 resources，不受本 App 的
+          # createConfigurationContext 覆盖影响，用它取原始 density 才不会递归放大。
+          base_dpi_expr = (
+              "android.content.res.Resources.getSystem().displayMetrics.densityDpi"
+          )
+          base_density_expr = (
+              "android.content.res.Resources.getSystem().displayMetrics.density"
+          )
+
           ctx_block = (
               "    " + CTX_MARKER + "\n"
               "    override fun attachBaseContext(newBase: android.content.Context) {\n"
               "        val config = android.content.res.Configuration(newBase.resources.configuration)\n"
-              "        config.densityDpi = " + str(DPI) + "\n"
+              "        val baseDpi = " + base_dpi_expr + "\n"
+              "        config.densityDpi = (baseDpi * " + SCALE_STR + "f).toInt().coerceAtLeast(1)\n"
               "        super.attachBaseContext(newBase.createConfigurationContext(config))\n"
               "    }\n"
           )
@@ -257,16 +277,18 @@ jobs:
               "    " + CTX_MARKER + "\n"
               "    override fun attachBaseContext(base: android.content.Context) {\n"
               "        val config = android.content.res.Configuration(base.resources.configuration)\n"
-              "        config.densityDpi = " + str(DPI) + "\n"
+              "        val baseDpi = " + base_dpi_expr + "\n"
+              "        config.densityDpi = (baseDpi * " + SCALE_STR + "f).toInt().coerceAtLeast(1)\n"
               "        super.attachBaseContext(base.createConfigurationContext(config))\n"
               "    }\n"
           )
 
           lynx_block = (
-              "        " + LYNX_MARKER + " = " + DENSITY + " (DPI " + str(DPI) + " / 160)\n"
-              "        viewBuilder.setDensity(" + DENSITY + "f)\n"
-              '        android.util.Log.i("Songloft-4LP", "Lynx density pinned: dpi='
-              + str(DPI) + " density=" + DENSITY + '")\n'
+              "        " + LYNX_MARKER + " = " + SCALE_STR + "\n"
+              "        val baseDensity = " + base_density_expr + "\n"
+              "        viewBuilder.setDensity(baseDensity * " + SCALE_STR + "f)\n"
+              '        android.util.Log.i("Songloft-4LP", "Lynx density scaled: baseDensity='
+              + '" + baseDensity + " scale=' + SCALE_STR + '")\n'
           )
 
           inject(MAIN, "class MainActivity : Activity() {", ctx_block, CTX_MARKER)
@@ -317,7 +339,7 @@ jobs:
           python3 scripts/verify-package.py android "$SONGLOFT_APK_NAME" .build/version.json
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$SONGLOFT_APK_NAME"
           # 硬校验：注入的密度标记必须真的进了 APK，否则字体修正会静默失效。
-          if ! unzip -p "$SONGLOFT_APK_NAME" 'classes*.dex' | grep -a "Lynx density pinned" >/dev/null; then
+          if ! unzip -p "$SONGLOFT_APK_NAME" 'classes*.dex' | grep -a "Lynx density scaled" >/dev/null; then
             echo "::error::APK 内未找到 Lynx 密度注入标记，4LP 字体修正没有生效"
             exit 1
           fi
@@ -352,6 +374,6 @@ jobs:
             echo "新建 Release $TAG"
             gh release create "$TAG" "$SONGLOFT_APK_NAME" \
               --title "$TAG (Leapmotor 4LP)" \
-              --notes "零跑方控适配版 Android APK（4LP：应用内 densityDpi 固定 1024）。"
+              --notes "零跑方控适配版 Android APK（4LP：字号按原始 density × ${{ env.SONGLOFT_DPI_SCALE }} 放大）。"
           fi
           echo "已发布 APK 到 Release $TAG"
