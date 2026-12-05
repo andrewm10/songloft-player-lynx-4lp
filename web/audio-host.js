@@ -1254,9 +1254,31 @@
   var sentinelOpInFlight = false
   var backSeq = 0
 
+  function clearPageSelection() {
+    var selection = document.getSelection()
+    // A cross-shadow range can report isCollapsed=true in Chromium.
+    if (selection && selection.type === 'Range') selection.removeAllRanges()
+  }
+
+  window.addEventListener('click', function (event) {
+    var path = event.composedPath()
+    if (!path.includes(lynxView)) return
+    // An existing range can outlive a component update in Chromium. Leave the
+    // browser in charge when the click is selecting or editing field contents.
+    if (path.some(function (node) {
+      return node.matches && node.matches('x-input, x-textarea, input, textarea, [contenteditable]:not([contenteditable="false"])')
+    })) return
+    clearPageSelection()
+  }, true)
+
   function pushSentinel() {
     history.pushState(BACK_SENTINEL, '', location.href)
     sentinelPresent = true
+  }
+
+  function sendBackPress() {
+    backSeq++
+    sendEvent('SongloftNavigation.backPressed', { seq: backSeq })
   }
 
   /*
@@ -1290,9 +1312,112 @@
     // A real user press consumed the sentinel.
     sentinelPresent = false
     if (!backConsumable) return
+    clearPageSelection()
     pushSentinel()
-    backSeq++
-    sendEvent('SongloftNavigation.backPressed', { seq: backSeq })
+    sendBackPress()
+  })
+
+  // The Lynx views are custom elements on Web. Give this picker a keyboard
+  // entry point and move focus between its options inside the shadow root.
+  window.customElements?.whenDefined('lynx-view').then(function () {
+    var root = lynxView.shadowRoot
+    if (!root) return
+    var triggerSelector = '#library-view-menu-trigger'
+    var menuSelector = '.library-view-menu'
+    var selector = triggerSelector + ', ' + menuSelector
+    var keyboardOpen = false
+    var restoreFocus = false
+
+    function menuRows(menu) {
+      return Array.from(menu.querySelectorAll('.popover-menu__item:not(.popover-menu__item--header)'))
+    }
+
+    function syncLibraryMenu() {
+      var trigger = root.querySelector(triggerSelector)
+      var menu = root.querySelector(menuSelector)
+      if (!trigger) {
+        keyboardOpen = restoreFocus = false
+        return
+      }
+      trigger.tabIndex = 0
+      trigger.setAttribute('role', 'button')
+      trigger.setAttribute('aria-haspopup', 'menu')
+      trigger.setAttribute('aria-expanded', String(!!menu))
+      if (menu) {
+        menu.setAttribute('role', 'menu')
+        var rows = menuRows(menu)
+        var selected = rows.find(function (row) { return row.classList.contains('popover-menu__item--selected') })
+        rows.forEach(function (row) {
+          row.tabIndex = -1
+          row.setAttribute('role', 'menuitemradio')
+          row.setAttribute('aria-checked', String(row === selected))
+        })
+        if (keyboardOpen && rows.length) {
+          keyboardOpen = false
+          restoreFocus = true
+          ;(selected || rows[0]).focus({ preventScroll: true })
+        }
+      } else if (restoreFocus) {
+        restoreFocus = false
+        if (!root.activeElement || root.activeElement === trigger) trigger.focus({ preventScroll: true })
+      }
+    }
+
+    new MutationObserver(function (records) {
+      if (records.some(function (record) {
+        return [...record.addedNodes, ...record.removedNodes].some(function (node) {
+          return node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))
+        })
+      })) syncLibraryMenu()
+    }).observe(root, { childList: true, subtree: true })
+    syncLibraryMenu()
+
+    window.addEventListener('keydown', function (event) {
+      if (event.defaultPrevented || event.isComposing) return
+      var trigger = root.querySelector(triggerSelector)
+      var menu = root.querySelector(menuSelector)
+      var active = root.activeElement
+      if (event.key === 'Escape' && !event.repeat && (menu ||
+        root.querySelector('.drawer__panel--queue:not(.overlay--leave-scale):not(.overlay--leave-up)'))) {
+        event.preventDefault()
+        sendBackPress()
+        return
+      }
+      if (!active || !trigger) return
+      if (event.key === 'Tab' && menu && (active === trigger || menu.contains(active))) {
+        // Let the browser move focus while the worker dismisses the popup.
+        keyboardOpen = restoreFocus = false
+        sendBackPress()
+        return
+      }
+      var activation = event.key === 'Enter' || event.key === ' '
+      if (active === trigger && (activation || event.key === 'ArrowDown')) {
+        event.preventDefault()
+        if (event.repeat) return
+        if (menu && event.key === 'ArrowDown') {
+          var rows = menuRows(menu)
+          var selected = rows.find(function (row) { return row.classList.contains('popover-menu__item--selected') })
+          restoreFocus = true
+          ;(selected || rows[0])?.focus()
+          return
+        }
+        keyboardOpen = !menu
+        trigger.click()
+        return
+      }
+      if (!menu || !menu.contains(active)) return
+      if (activation) {
+        event.preventDefault()
+        if (!event.repeat) active.click()
+      } else if (/^(ArrowDown|ArrowUp|Home|End)$/.test(event.key)) {
+        var options = menuRows(menu)
+        var index = options.indexOf(active)
+        var next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length
+        event.preventDefault()
+        options[next]?.focus()
+      }
+    }, true)
   })
 
   var navigationHandlers = {
