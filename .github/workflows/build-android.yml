@@ -1,0 +1,381 @@
+name: Build Android APK (Leapmotor 4LP)
+
+# 零跑车机全是 Android，本 fork 只需要安卓成品 APK。
+# 4LP 定制：① 构建期按倍率放大 Lynx 密度（运行时读系统原始 density × SCALE），
+#             解决车机字体偏小；只改 SONGLOFT_DPI_SCALE 一个数即可整体调节；
+#          ② 产物命名为 songloft-lynx-android-4lp-v<版本号>.apk，和原版区分且便于多版本共存；
+#          ③ 插件 H5 页面（原生 <webview>）按同一倍率整体缩放，
+#             因为 WebView 的 CSS 像素不吃 Lynx 的 density（详见 prepare 里的注入步骤）。
+# Actions 版本统一到 Node 24 运行时，消除 Node 20 强制升级警告；
+# gradle/actions 特意留在 v5——v6 起缓存组件改为商业授权，不引入额外条款。
+# 本工作流是从上游 build-and-release.yml 中裁出的「只构建安卓」版本：
+#   保留 prepare（JS 构建 + tag/版本校验）与 android（签名 APK + 校验）两个 job；
+#   删除 web / ios / harmony / release 全家桶。
+# 为什么不去改上游的 build-and-release.yml：
+#   1) sync 每次 merge -X theirs 上游，改上游文件会被覆盖，不持久；
+#   2) GITHUB_TOKEN 无权修改 .github/workflows/ 下的文件（GitHub 硬限制）。
+#   本文件是 fork 自建、上游没有，merge 不会碰它，sync 只负责派发它。
+#
+# 由 sync-upstream.yml 以 `gh workflow run build-android.yml --ref <tag>` 派发；
+# 也可在 Actions 页手动 Run（需先在项目 Settings 切到目标 tag 或 main）。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: leapmotor-android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SONGLOFT_BUILD_METADATA: ${{ github.workspace }}/.build/version.json
+  SONGLOFT_TEST_BRIDGE: "false"
+  # 4LP 字号倍率：运行时读取车机原始 density，再乘这个倍率。
+  # 1.0 = 原始大小；车机屏幕大、观看距离远，建议 1.2~1.8。
+  # 旧版写死 1024 DPI（约 6.4x）实测过大，已改为倍率制。
+  SONGLOFT_DPI_SCALE: "1.5"
+
+jobs:
+  prepare:
+    name: JS validation and build metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      # 4LP：APK 文件名用 package_version——它在 tag 构建和手动 Run 下都是真实的
+      # package.json 版本；version / release_tag 在无 tag 时会退化成 "dev"。
+      package_version: ${{ steps.metadata.outputs.package_version }}
+      release_tag: ${{ steps.metadata.outputs.release_tag }}
+      channel: ${{ steps.metadata.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Zoom plugin webviews by ${{ env.SONGLOFT_DPI_SCALE }}x (4LP)
+        # 为什么必须改这里：插件（如洛雪音乐）是第三方 H5，由原生 <webview> 承载。
+        # WebView 的 CSS 像素由它自己的 devicePixelRatio 换算，Lynx 的 setDensity()
+        # 只管 Lynx 视图，所以主界面字号正常了、插件页面照样小。
+        # 做法：在插件 WebView 加载完成时注入一段"整体缩放"脚本，倍率直接用
+        #   SONGLOFT_DPI_SCALE，与主界面同源；zoom 是等比放大（含控件），
+        #   不会像 text-zoom 那样只放大文字而把文字挤出版面。
+        # 注入位置必须是 prepare（只有这里构建 JS bundle）；android job 直接复用产物。
+        # 只改 CI 临时 checkout，不提交回仓库；锚点缺失或重复立即失败。
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          SCALE = float(os.environ["SONGLOFT_DPI_SCALE"])
+          if not (0.5 <= SCALE <= 4.0):
+              print(f"::error::SONGLOFT_DPI_SCALE out of range [0.5, 4.0]: {SCALE}", file=sys.stderr)
+              raise SystemExit(1)
+          SCALE_STR = ("%.4f" % SCALE).rstrip("0").rstrip(".")
+
+          MODULE = Path("src/features/jsplugin/domain/plugin-zoom-4lp.ts")
+          FRAME = Path("src/features/jsplugin/widgets/HtmlPluginFrame.tsx")
+
+          FRAME_MARKER = "PLUGIN_ZOOM_SCRIPT"
+          IMPORT_ANCHOR = "import { usePluginUrl } from '../data/plugin-url.js'"
+          LOAD_ANCHOR = "  const onWebViewLoad = () => {"
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              raise SystemExit(1)
+
+          TEMPLATE = '''/**
+           * 4LP（零跑车机）插件字号修正：原生 <webview> 整体缩放。
+           *
+           * `LynxViewBuilder.setDensity()` 只作用于 Lynx 视图；插件的 HTML 页面是真正的
+           * android.webkit.WebView，CSS 像素由 WebView 自己的 devicePixelRatio 换算，
+           * 与 Lynx 的 density 无关——所以主界面字号正常了，插件页面依然很小。
+           *
+           * 缩放倍率与 Lynx 主界面同源（SONGLOFT_DPI_SCALE），页面加载后整体 zoom
+           * （等价浏览器 Ctrl+滚轮）：字体与控件等比放大，不会像 text-zoom 那样
+           * 只放大文字而挤压版面。
+           */
+          const SCALE = __SCALE__
+          const MIN_ZOOM = 0.75
+          const MAX_ZOOM = 3
+
+          export const PLUGIN_ZOOM_SCRIPT = `(function () {
+            if (window.__songloft4lpZoom) return
+            window.__songloft4lpZoom = 1
+            var zoom = ${SCALE}
+            if (!isFinite(zoom) || zoom < ${MIN_ZOOM}) zoom = ${MIN_ZOOM}
+            if (zoom > ${MAX_ZOOM}) zoom = ${MAX_ZOOM}
+            var apply = function () {
+              var root = document.documentElement
+              if (!root) return
+              root.style.setProperty('zoom', String(zoom), 'important')
+              // 关掉 Android WebView 的自动文本缩放，避免和 zoom 叠加成双重放大。
+              if (document.body) {
+                document.body.style.setProperty('-webkit-text-size-adjust', '100%', 'important')
+              }
+            }
+            apply()
+            setTimeout(apply, 200)
+            setTimeout(apply, 1000)
+          })()`
+          '''
+
+          if MODULE.exists():
+              print("[unchanged] " + str(MODULE))
+          else:
+              MODULE.parent.mkdir(parents=True, exist_ok=True)
+              source = TEMPLATE.replace("__SCALE__", SCALE_STR)
+              MODULE.write_text(source, encoding="utf-8")
+              if "const SCALE = " + SCALE_STR not in source:
+                  fail("plugin zoom module guard failed: scale not substituted")
+              print("[created] " + str(MODULE) + " scale=" + SCALE_STR)
+
+          text = FRAME.read_text(encoding="utf-8")
+          if FRAME_MARKER in text:
+              print("[unchanged] " + str(FRAME))
+          else:
+              if text.count(IMPORT_ANCHOR) != 1:
+                  fail("import anchor count=%d, expected 1" % text.count(IMPORT_ANCHOR))
+              if text.count(LOAD_ANCHOR) != 1:
+                  fail("onWebViewLoad anchor count=%d, expected 1" % text.count(LOAD_ANCHOR))
+              text = text.replace(
+                  IMPORT_ANCHOR,
+                  IMPORT_ANCHOR + "\nimport { PLUGIN_ZOOM_SCRIPT } from '../domain/plugin-zoom-4lp.js'",
+                  1,
+              )
+              text = text.replace(
+                  LOAD_ANCHOR,
+                  LOAD_ANCHOR
+                  + "\n    // 4lp: 插件 H5 跑在原生 WebView 里，Lynx 的 density 管不到它，"
+                  + "\n    //      这里在页面加载完成后按 DPR 现算倍数整体缩放。"
+                  + "\n    if (!desktop) {"
+                  + "\n      webviewRef.current?.invoke({ method: 'eval', params: { func: PLUGIN_ZOOM_SCRIPT } }).exec()"
+                  + "\n    }",
+                  1,
+              )
+              FRAME.write_text(text, encoding="utf-8")
+              print("[patched] " + str(FRAME))
+          PY
+      - name: Prepare shared metadata (validates v* tag against package.json)
+        id: metadata
+        env:
+          SONGLOFT_UPDATE_PUBLIC_KEY: ${{ vars.LYNX_UPDATE_PUBLIC_KEY }}
+        run: node scripts/prepare-build.mjs
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - name: Verify plugin zoom patch landed in bundle
+        # 硬校验：注入的标记必须真的进了产物，否则又会出现"构建成功、字体没变"。
+        run: |
+          set -euo pipefail
+          if ! grep -rl --binary-files=text "__songloft4lpZoom" dist >/dev/null; then
+            echo "::error::dist 内未找到插件缩放注入标记，4LP 插件字体修正没有生效"
+            exit 1
+          fi
+          echo "4LP plugin zoom patch present in dist"
+      - run: pnpm test
+      - run: pnpm run test:release
+      - name: Share exact bundles and metadata with android
+        uses: actions/upload-artifact@v7
+        with:
+          name: js-bundles
+          path: |
+            dist/
+            .build/version.json
+            .build/native-host.json
+            .build/bundle-host.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      # 4LP：产物名带版本号，与 Release tag（v<版本>）一致，且多版本可共存。
+      SONGLOFT_APK_NAME: songloft-lynx-android-4lp-v${{ needs.prepare.outputs.package_version }}.apk
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: js-bundles
+      - run: node scripts/copy-bundle-android.mjs
+      - name: Scale Lynx density by ${{ env.SONGLOFT_DPI_SCALE }} (4LP)
+        # 车机实测字体偏小。注意：只改 Resources 的 densityDpi 对 Lynx 无效——
+        # Lynx 的屏幕密度来自 DisplayMetricsHolder，内部用 Display.getRealMetrics()
+        # 把资源密度覆盖回系统值；必须再用 LynxViewBuilder.setDensity() 传逻辑密度。
+        # 因此这里不再写死 DPI，而是在运行时读系统原始 density，统一乘 SCALE：
+        #   Resources.getSystem().displayMetrics.density（未受本 App 覆盖影响）
+        # 这样 1.0 = 原始大小，改 SCALE 一个数就能整体调节，不受具体机型 DPI 影响。
+        # 同时保留 attachBaseContext 资源覆盖，让 video/blur 等按 dp*density 换算的
+        # 原生模块与 Lynx 的密度保持一致。只改 CI 临时 checkout，不提交回仓库。
+        # 锚点缺失或命中多处直接失败，避免产出“看着正常但字体没变大”的包。
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          SCALE = float(os.environ["SONGLOFT_DPI_SCALE"])
+          if not (0.5 <= SCALE <= 4.0):
+              print(f"::error::SONGLOFT_DPI_SCALE out of range [0.5, 4.0]: {SCALE}", file=sys.stderr)
+              raise SystemExit(1)
+          SCALE_STR = ("%.4f" % SCALE).rstrip("0").rstrip(".")
+          CTX_MARKER = "// 4lp: scaled densityDpi"
+          LYNX_MARKER = "// 4lp: lynx density scale"
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              raise SystemExit(1)
+
+          def inject(path, anchor, block, marker):
+              target = Path(path)
+              if not target.is_file():
+                  fail("missing target: " + path)
+              text = target.read_text(encoding="utf-8")
+              if marker in text:
+                  print("[unchanged] " + path + " (" + marker + ")")
+                  return
+              count = text.count(anchor)
+              if count != 1:
+                  fail("%s anchor count=%d, expected 1: %r" % (path, count, anchor))
+              target.write_text(text.replace(anchor, anchor + "\n" + block, 1), encoding="utf-8")
+              print("[patched] " + path + " (" + marker + ")")
+
+          MAIN = "android/app/src/main/java/org/songloft/lynx/MainActivity.kt"
+          APP = "android/app/src/main/java/org/songloft/lynx/SongloftApplication.kt"
+
+          # Resources.getSystem() 读的是系统全局 resources，不受本 App 的
+          # createConfigurationContext 覆盖影响，用它取原始 density 才不会递归放大。
+          base_dpi_expr = (
+              "android.content.res.Resources.getSystem().displayMetrics.densityDpi"
+          )
+          base_density_expr = (
+              "android.content.res.Resources.getSystem().displayMetrics.density"
+          )
+
+          ctx_block = (
+              "    " + CTX_MARKER + "\n"
+              "    override fun attachBaseContext(newBase: android.content.Context) {\n"
+              "        val config = android.content.res.Configuration(newBase.resources.configuration)\n"
+              "        val baseDpi = " + base_dpi_expr + "\n"
+              "        config.densityDpi = (baseDpi * " + SCALE_STR + "f).toInt().coerceAtLeast(1)\n"
+              "        super.attachBaseContext(newBase.createConfigurationContext(config))\n"
+              "    }\n"
+          )
+
+          app_ctx_block = (
+              "    " + CTX_MARKER + "\n"
+              "    override fun attachBaseContext(base: android.content.Context) {\n"
+              "        val config = android.content.res.Configuration(base.resources.configuration)\n"
+              "        val baseDpi = " + base_dpi_expr + "\n"
+              "        config.densityDpi = (baseDpi * " + SCALE_STR + "f).toInt().coerceAtLeast(1)\n"
+              "        super.attachBaseContext(base.createConfigurationContext(config))\n"
+              "    }\n"
+          )
+
+          lynx_block = (
+              "        " + LYNX_MARKER + " = " + SCALE_STR + "\n"
+              "        val baseDensity = " + base_density_expr + "\n"
+              "        viewBuilder.setDensity(baseDensity * " + SCALE_STR + "f)\n"
+              '        android.util.Log.i("Songloft-4LP", "Lynx density scaled: baseDensity='
+              + '" + baseDensity + " scale=' + SCALE_STR + '")\n'
+          )
+
+          inject(MAIN, "class MainActivity : Activity() {", ctx_block, CTX_MARKER)
+          inject(APP, "class SongloftApplication : Application() {", app_ctx_block, CTX_MARKER)
+          inject(MAIN, "val viewBuilder = LynxViewBuilder()", lynx_block, LYNX_MARKER)
+          PY
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-34 build-tools;34.0.0
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Configure release signing
+        # 缺任一签名 secret 立即失败，绝不产出未签名/debug 签名的包。
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing Android signing secret: $name"; exit 1; fi
+          done
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "SONGLOFT_REQUIRE_SIGNING=true" >> "$GITHUB_ENV"
+      - name: Build APK and native tests
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest
+      - name: Inspect APK version, payload and signature
+        run: |
+          set -euo pipefail
+          # 硬校验：版本号缺失会让产物变成 songloft-lynx-android-4lp-v.apk，
+          # 这种文件名既丢版本信息又误导用户，宁可让构建失败。
+          if [ -z "${{ needs.prepare.outputs.package_version }}" ]; then
+            echo "::error::prepare 未产出 package_version，拒绝生成无版本号 APK"
+            exit 1
+          fi
+          echo "APK: $SONGLOFT_APK_NAME"
+          cp android/app/build/outputs/apk/release/app-release.apk "$SONGLOFT_APK_NAME"
+          python3 scripts/verify-package.py android "$SONGLOFT_APK_NAME" .build/version.json
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$SONGLOFT_APK_NAME"
+          # 硬校验：注入的密度标记必须真的进了 APK，否则字体修正会静默失效。
+          if ! unzip -p "$SONGLOFT_APK_NAME" 'classes*.dex' | grep -a "Lynx density scaled" >/dev/null; then
+            echo "::error::APK 内未找到 Lynx 密度注入标记，4LP 字体修正没有生效"
+            exit 1
+          fi
+          echo "4LP density patch present in APK"
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android-4lp
+          path: ${{ env.SONGLOFT_APK_NAME }}
+          if-no-files-found: error
+          retention-days: 30
+      # 发布到 Releases：无论从 tag 还是手动 Run 触发，都要把 APK 推送到 Release。
+      # 关键：不能用 `if: startsWith(github.ref, 'refs/tags/v')` 卡发布——
+      #   手动 Run workflow 时 ref 是 refs/heads/main，会被这个条件跳过，导致
+      #   「APK 构建成功但 Releases 页空空如也」。release_tag 由 prepare 从
+      #   package.json 版本推导，本身就带 v 前缀（如 v2.13.12），可直接使用。
+      # 也不能用 continue-on-error——发布失败必须显式报错，否则被吞掉后
+      #   workflow 显示成功却根本没发布，难以排查。
+      - name: Publish APK to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "ref=$GITHUB_REF  release_tag=$TAG  repo=$GH_REPO"
+          if [ -z "$TAG" ]; then echo "::error::prepare 未产出 release_tag，无法发布"; exit 1; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，上传/覆盖 APK"
+            gh release upload "$TAG" "$SONGLOFT_APK_NAME" --clobber
+          else
+            echo "新建 Release $TAG"
+            gh release create "$TAG" "$SONGLOFT_APK_NAME" \
+              --title "$TAG (Leapmotor 4LP)" \
+              --notes "零跑方控适配版 Android APK（4LP：字号按原始 density × ${{ env.SONGLOFT_DPI_SCALE }} 放大）。"
+          fi
+          echo "已发布 APK 到 Release $TAG"
