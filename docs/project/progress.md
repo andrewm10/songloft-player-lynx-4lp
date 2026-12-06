@@ -1,5 +1,77 @@
 # 进展与交接（PROGRESS）
 
+<a id="lynx-library-and-player-refinements"></a>
+
+## 2026-12-06 · 曲库滚动与播放器交互 / Library scrolling and player interactions
+
+基线 `e03ce709`。曲库歌曲行对服务器相对封面 URL 请求按设备像素比归档的 `w` 缩略图，复用后端缓存。曲库长列表在 Android 使用淡出的细位置指示条，目录网格和歌单目录使用 scroller 的位置指示条。歌单内仍可用已有滑块按歌曲序号跳转。插件商店的移动端结果采用原生虚拟列表，分页与会话内滚动位置沿用原有规则。
+
+Baseline `e03ce709`. Library song rows request density-bucketed `w` thumbnails for relative server cover URLs, reusing the backend cache. Long Android song lists show a thin fading position indicator. Library grids and the playlist catalog use the scroller indicator. Inside playlists, the existing slider still jumps by song index. Mobile plugin results use native virtualization with the existing paging and session scroll memory.
+
+Android/iOS 的音量控件与 MV 进度条使用主线程手势绘制。拖动预览采样回后台，MV 松手提交定位，音量更新串行并合并等待中的最新值。Redmi K40 最终测试包的曲库滑动录屏共 142 帧，确认细条随滚动变化，停稳截图中消失。音量拖动使媒体音量索引从 40 变为 79，之后恢复到 40。
+
+Android and iOS render volume and video seek feedback from main-thread gestures. Sampled previews go to the background thread. Video seeks commit on release, and volume writes run serially with the latest queued value. On the Redmi K40, a 142-frame library recording on the final test build showed the indicator moving. It disappeared in a screenshot taken at rest. A volume drag changed the media volume index from 40 to 79. The original index of 40 was restored.
+
+最终测试包在 Redmi K40 上把歌单定位到第 610 / 1267 首。真实插件源未加载出可滚动结果，临时真机页面使用同一列表组件，确认从 30 项加载到 60 项，离开详情后回到第 6 项。相同页面上的 MV 进度条从 10% 拖到 71%，松手只提交一次。测试后装回正常测试包，设备 APK 的 SHA-256 前 12 位为 `b44278395f88`。
+
+The final test build jumped to item 610 of 1,267 in a playlist on the Redmi K40. The configured plugin feeds did not produce a scrollable result set. A temporary on-device page using the same list component loaded 60 items from an initial 30 and returned to item 6 after leaving details. The video seek bar on that page moved from 10% to 71% and committed once on release. The normal test build was reinstalled afterward, with a device APK SHA-256 prefix of `b44278395f88`.
+
+同一设备在临时测量包上冷启动三次。Lynx 首帧为 251–287 ms，bundle 解析为 36–41 ms，首页内容绘制比首帧晚 1.73–1.77 秒。此轮保留现有分包方式，测量代码仅用于临时包。
+
+Three cold starts on the same phone with a temporary profiling bundle showed a Lynx first paint of 251–287 ms, bundle parsing of 36–41 ms, and Home content painted 1.73–1.77 seconds after first paint. Bundle packaging stayed as it was. The measurement code was confined to the temporary build.
+
+验证对象为基线 `e03ce709` 加本地源码及测试（变更文件清单与哈希摘要前 12 位为 `6285e772723c`）。Linux x86_64、Node 22.17.1、pnpm 11.15.1 上通过 `pnpm run typecheck`、`pnpm test --maxWorkers=5`（4,087 项，385 文件）、`pnpm run build`（Lynx 和 Web）和 `pnpm run test:release`（108 项）。主仓的 `go test ./internal/handlers -run '^TestDecodeAndResizeCover_' -count=1` 通过。iOS、鸿蒙和真实插件源分页未实测。
+
+Verification covered baseline `e03ce709` plus the local sources and tests (changed-file checksum manifest digest prefix `6285e772723c`). On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm run typecheck`, `pnpm test --maxWorkers=5` (4,087 tests across 385 files), `pnpm run build` (Lynx and Web), and `pnpm run test:release` (108 checks) passed. The parent repository passed `go test ./internal/handlers -run '^TestDecodeAndResizeCover_' -count=1`. Device checks on iOS and HarmonyOS and paging against live plugin feeds were not run.
+
+提交前复核暂停了 25% 的宿主音量写入，再拖到 80% 并立即点静音。原工作树在静音时只记住 25%。修复把静音排在已入队的音量写入之后，回归确认静音记住 80%，中间的 60% 不会额外写入。回归使用受控的音量写入，未在真机重新运行该时序。
+
+During review, a test held a 25% host volume write, then dragged to 80% and immediately tapped mute. The original working tree remembered 25% at mute. The fix queues mute after prior volume writes. The regression confirms that mute remembers 80% and that the intermediate 60% does not generate an extra write. The test controls the volume write timing and was not rerun on a device.
+
+复核后的源码与测试摘要为 `438535f1e2a2`。同一环境重新通过类型检查、Lynx/Web 构建、4,088 项 Vitest（386 文件）和 108 项发布检查。
+
+The reviewed sources and tests have digest prefix `438535f1e2a2`. In the same environment, type checking, both Lynx/Web builds, 4,088 Vitest tests across 386 files, and 108 release checks passed again.
+
+<a id="lynx-android-tab-motion-device"></a>
+
+## 2026-12-06 · Redmi K40 底栏蓝线真机对照 / Redmi K40 tab transition field test
+
+Redmi K40（M2012K11AC，Android 13 / API 33）上的独立版 dev APK 包内标记为 `f6f69dfe`，构建号 `218678650`，已包含移除移动折射层的提交 `53781e7b`。报告人在手机屏幕上看到手点切换以及 ADB 保持按下 130 ms 再抬起时的蓝线。手点的 759 帧和保持按压的 278 帧 ADB 录屏均未拍到该横线。
+
+The standalone dev APK on the Redmi K40 (M2012K11AC, Android 13 / API 33) reported commit `f6f69dfe` and build `218678650`. It included `53781e7b`, which removed the moving refraction layer. The reporter saw the blue line on the display during hand taps and during a 130 ms ADB press and release. ADB screen recordings of 759 hand-tap frames and 278 held-press frames did not capture the line.
+
+同一台手机上，报告人手点切换在系统动画缩放 `1.0 → 0 → 1.0` 时分别为闪线、无闪线、再次闪线。恢复 `1.0` 后，重复按当前已选 Tab 无闪线，切换到不同 Tab 有闪线。当时的底栏动画同时运行 `translateX` 和 `scaleX/scaleY`，这组对照覆盖整段切换。
+
+On the same phone, the reporter observed the line, its disappearance, and its return while switching tabs by hand with the system animation scale set to `1.0 → 0 → 1.0`. At the restored scale, repeated presses on the selected tab produced no line, while switching tabs did. The original indicator animated `translateX` and `scaleX/scaleY` together. This comparison covered the complete transition.
+
+第一轮对照让 Android 共用纯平移动画。选中胶囊保持固定形状，沿原有弹簧曲线水平移动。系统开启「减少动画」时直接落位。
+
+The first comparison used the same translation-only animation across Android devices. The selected pill kept its shape while the existing spring moved it horizontally. Reduced motion placed it directly in the selected slot.
+
+在基线 `f6f69dfe` 的独立版 Android 宿主上替换本次工作树构建的前端包，以独立包名安装在同一台 Redmi K40，核对设备 APK 哈希与本地一致。系统动画倍率为 `1.0`，报告人手点切换未再看到蓝线。ADB 用普通点击及按住 130 ms 后松开的方式切换，173 帧录屏中可见胶囊在首页、曲库和设置之间平滑滑动，图标处未见该闪线。
+
+The standalone Android host at baseline `f6f69dfe` was repackaged with the frontend bundle built from the working tree and installed under a separate package name on the same Redmi K40. The device APK hash matched the local one. At system animation scale `1.0`, the reporter did not see the line when switching tabs by hand. ADB used taps and 130 ms presses followed by release. Across 173 recorded frames, the pill slid between Home, Library, and Settings, with no visible flash at the icons.
+
+Linux x86_64、Node 22.17.1、pnpm 11.15.1 下通过 `pnpm run typecheck`、`pnpm test --maxWorkers=5`（384 文件，4,082 项）、`pnpm run build`（Lynx/Web）和 `pnpm run test:release`（108 项）。
+
+On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm run typecheck`, `pnpm test --maxWorkers=5` (4,082 tests in 384 files), `pnpm run build` (Lynx and Web), and `pnpm run test:release` (108 checks) all passed.
+
+用户确认平移版没有蓝线后，要求恢复缩放并采用 Lynx 官方示例。Android 使用已有的 `@lynx-js/motion/mini` 数值弹簧和 `TabGroup` 示例的参数。弹簧驱动填充层的位置和宽高，底栏玻璃和图标静止。[Motion Mini 示例](https://lynxjs.org/next/ui/motion-mini#basic-pattern) · [TabGroup](https://lynxjs.org/next/ui/components/tab-group#component-api)
+
+After confirming the translation-only build no longer showed the blue line, the reporter requested the return of squash and stretch using an official Lynx example. Android uses the existing `@lynx-js/motion/mini` numeric spring with the `TabGroup` example's settings. Position drives horizontal travel, and velocity drives the fill's width and height while the bar glass and icons stay stationary. [Motion Mini example](https://lynxjs.org/next/ui/motion-mini#basic-pattern) · [TabGroup](https://lynxjs.org/next/ui/components/tab-group#component-api)
+
+使用基线 `f6f69dfe` 的同一独立测试宿主，确认装入新前端后的 APK 哈希与设备一致。Redmi K40（Android 13，动画倍率 `1.0`）在首页、曲库和设置间执行普通点击和 130 ms 按压后松开。199 帧录屏显示胶囊滑动时收窄、拉高，到位后回到静止尺寸。图标处的录屏画面未见蓝线。
+
+The APK built with the updated frontend and the same standalone test host at baseline `f6f69dfe` matched the installed APK by hash. On the Redmi K40 (Android 13, animation scale `1.0`), ADB switched between Home, Library, and Settings using taps and 130 ms presses followed by release. The 199 recorded frames show the pill narrowing, growing taller, and returning to its resting size. No line was visible at the icons in the recording.
+
+报告人手点确认第一版弹簧形变没有蓝线，反馈相邻 Tab 的缩放不够明显。调大单格切换的形变幅度后更换同一测试包，核对设备 APK 哈希。在相同的 1× 动画设置下，手点首页和曲库的录屏中，填充层从约 230 像素宽收窄到约 189 像素后恢复，图标处的录屏画面未见蓝线。
+
+The reporter confirmed no line when testing the initial spring version by hand, and found the deformation between adjacent tabs hard to see. The next build increased deformation for one-slot transitions. The same test package was updated and its APK hash checked on the device. In the recording of manual Home–Library switches at the same 1× animation scale, the fill narrowed from about 230 pixels to 189 pixels and returned to its resting width. No line was visible at the icons in the recording.
+
+报告人手点确认加强缩放后的效果可接受。最终工作树在 Linux x86_64、Node 22.17.1 和 pnpm 11.15.1 上通过类型检查、Lynx/Web 构建、4,083 项 Vitest 和 108 项发布检查。Vitest 的主线程桩覆盖 Motion Mini 入口。
+
+The reporter confirmed that the stronger deformation looked good on the phone. The final working tree passed type checking, Lynx and Web builds, 4,083 Vitest tests, and 108 release checks on Linux x86_64 with Node 22.17.1 and pnpm 11.15.1. The Vitest main-thread stub covers the Motion Mini entry point.
+
 <a id="lynx-29-harmony-transport-followup"></a>
 
 ## 2026-12-06 · Lynx #29 鸿蒙播放控制复核 / HarmonyOS playback control follow-up

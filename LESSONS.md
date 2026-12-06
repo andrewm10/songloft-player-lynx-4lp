@@ -1,5 +1,9 @@
 # Lynx 客户端开发经验
 
+### Android 滚动位置提示要按实际容器验证
+
+- 官方 `<list>` 文档列出 `scroll-bar-enable`，在本项目的 Android Lynx 4.2 宿主上需要自行绘制。曲库歌曲长列表依据 `scroll` 事件的内容和视口尺寸绘制细指示条，停稳隐藏，并通过 `pointer-events: none` 保持行可操作。歌单按歌曲序号快跳继续走独立滑块。Seen 1× (2026-12-06)。 [Lynx 文档](https://lynxjs.org/4.1/api/elements/built-in/list.html#scroll-bar-enable) · [真机对照](docs/project/progress.md#lynx-library-and-player-refinements)
+
 ### 鸿蒙切歌在重置开始前记录播放意图
 
 - 范围为 HarmonyOS `SongloftAudio`，基线 `53781e7b`。普通切歌先发 `load` 再发 `play`。旧实现等 `AVPlayer.reset()` 完成才写入 `autoplay`，覆盖在此期间到达的播放或暂停命令。
@@ -10,6 +14,8 @@
 
 - 基线 `34ca4217` 每次选中态改变都重写 SVG 内容，Lynx Android 会在后台重绘并替换软件图层。底栏保留两种颜色的图标，切换时只更新透明度。用路由切换断言 SVG 节点和内容保持稳定，并在设备上逐帧检查过渡。Seen 1× (2026-12-05)。 [验证记录](docs/project/progress.md#lynx-android-tab-icon-tint)
 - 同日独立版仍收到蓝线反馈。复测要核对 `dev` 安装包内的提交，并分别验证图标换色、移动透镜的挂载和固定底栏的模糊。 [后续验证](docs/project/progress.md#lynx-android-tab-compositing)
+- Redmi K40 真机上，用户肉眼看到录屏未收录的闪线。用同一设备、同一 APK 按开启、关闭、恢复动画顺序对照，并分别点当前 Tab 与切换到其他 Tab。保留肉眼回报和录屏的两份结论。 [真机对照](docs/project/progress.md#lynx-android-tab-motion-device)
+- 同一问题的后续验证采用 Android 共用的 Lynx Motion Mini 弹簧，外层只做水平位移，内层只改圆角填色的宽高。底栏玻璃与图标保持静止，保留两种 SVG 颜色的节点。Redmi K40 在动画倍率 1× 下手点复测通过。改动动画时核对已装 APK，手点相邻 Tab、跨 Tab 和当前 Tab，分别检查缩放、回弹与蓝线。录屏逐帧检查作为肉眼复测的补充。 [验收记录](docs/project/progress.md#lynx-android-tab-motion-device)
 
 ### 分段控件的滑块和选项需要同一个层叠上下文
 
