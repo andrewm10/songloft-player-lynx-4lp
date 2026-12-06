@@ -35,7 +35,7 @@ env:
   # 4LP 字号倍率：运行时读取车机原始 density，再乘这个倍率。
   # 1.0 = 原始大小；车机屏幕大、观看距离远，建议 1.2~1.8。
   # 旧版写死 1024 DPI（约 6.4x）实测过大，已改为倍率制。
-  SONGLOFT_DPI_SCALE: "1.5"
+  SONGLOFT_DPI_SCALE: "2.0"
 
 jobs:
   prepare:
