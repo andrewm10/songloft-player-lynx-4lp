@@ -1,5 +1,85 @@
 # 进展与交接（PROGRESS）
 
+<a id="lynx-29-harmony-transport-followup"></a>
+
+## 2026-12-06 · Lynx #29 鸿蒙播放控制复核 / HarmonyOS playback control follow-up
+
+等待中的 AVPlayer 播放或暂停操作完成后再应用最新意图。停止与重置共用队列，重置后发布带当前请求身份的 `idle`，准备被取消后的回调归原音源代次。加载期间的 `seek` 跟随新音源，定位尚未完成时只保留最新位置，包括归零。旧桥接的无身份加载也复用准备流程并继续自动播放。 [AVPlayer 接口](https://github.com/openharmony/docs/blob/master/en/application-dev/reference/apis-media-kit/arkts-apis-media-AVPlayer.md)
+
+Apply the latest intent after a pending AVPlayer play or pause settles. Stop and reset share a queue. After stopping during reset, the host publishes `idle` under the cancelled request's identity and filters callbacks from older generations. Seeks issued during load follow the new source, with the most recent position retained while seeking, including zero. Legacy untagged loads share the preparation flow and still autoplay. [AVPlayer API](https://github.com/openharmony/docs/blob/master/en/application-dev/reference/apis-media-kit/arkts-apis-media-AVPlayer.md)
+
+对上一轮本地修复运行新增用例，起播中暂停、重置中停止、`load → seek → play` 和定位覆盖四项均失败。隔离副本让取消的 `prepare()` 返回拒绝，捕获补丁加入前因未处理的拒绝失败。新版验证旧桥接自动播放与指定起点，并覆盖准备取消后新音源正常起播。`node --test scripts/__tests__/harmony-audio.node-test.mjs` 共 19 项通过。
+
+The four new tests for pause during startup, stop during reset, `load → seek → play`, and a replacement seek failed against the previous local fix. An isolated test also failed with an unhandled rejection when a cancelled `prepare()` rejected before the rejection was handled. The candidate verifies legacy autoplay at the requested position and a new source starting after cancellation. `node --test scripts/__tests__/harmony-audio.node-test.mjs` passed all 19 tests.
+
+验证对象为 `53781e7b92247ec55b39e699c175b68f642504c2` 加本地改动，代码与测试差异 SHA-256 前 12 位为 `7e44e5f1945b`。Linux x86_64 / Node 22.17.1 / pnpm 11.15.1。共享加载入口使旧的描述符契约按调用数量计数失败，改为检查播放和视频两条路径在同一 AVPlayer 上先重置再交接文件描述符。`pnpm exec tsc -b`、Lynx/Web 双产物和 `pnpm test --maxWorkers=5`（4,082 项）通过。最终调整保留了旧桥接对音量和倍速的原有处理，重跑原生契约 324 项与发布工具 108 项。
+
+Verification was against `53781e7b92247ec55b39e699c175b68f642504c2` plus the local changes (source and test diff SHA-256 prefix `7e44e5f1945b`) on Linux x86_64 with Node 22.17.1 and pnpm 11.15.1. Sharing the load path failed the old descriptor contract's call count. The check now verifies that the audio and video paths each reset the same AVPlayer before handing off the descriptor. `pnpm exec tsc -b`, both Lynx/Web builds, and `pnpm test --maxWorkers=5` (4,082 tests) passed. The final adjustment preserved legacy volume and speed handling, followed by a rerun of 324 native-contract tests and 108 release-tool tests.
+
+Not run 为 HarmonyOS HAP 编译、签名和 Pura 70 Pro 真机复测。当前环境没有已安装的鸿蒙 SDK 或设备。
+
+Not run covers HarmonyOS HAP compilation, signing, and the Pura 70 Pro retest. The current environment has no installed HarmonyOS SDK or device.
+
+<a id="lynx-29-harmony-auto-advance"></a>
+
+## 2026-12-05 · Lynx #29 鸿蒙自动续播 / HarmonyOS automatic track advance
+
+用户在 Pura 70 Pro（HarmonyOS 7.0.0.111 SP10）报告 v2.13.15 播完第一首后，顺序和随机模式的第二首都停在 00:00。该版本 `aae67c5d` 与主分支基线 `53781e7b` 的鸿蒙音频引擎和桥接源码一致。桥接收到 `load` 后紧接 `play` 时，异步重置会覆盖播放意图并可能重播上一首。现在从换源请求起保留命令，在新音源准备完成或初始定位完成后应用，同时丢弃已被停止或后续换源取代的命令。 [songloft-org/songloft-player-lynx#29](https://github.com/songloft-org/songloft-player-lynx/issues/29)
+
+The report describes the second track staying at 00:00 in both sequential and shuffle modes on a Pura 70 Pro running HarmonyOS 7.0.0.111 SP10 and client v2.13.15. The HarmonyOS engine and bridge sources match between that release (`aae67c5d`) and baseline `53781e7b`. An asynchronous reset could overwrite play intent after `load` and `play` arrived back to back, and the command could restart the previous track. Playback intent now follows the source request and takes effect once preparation or the initial seek finishes. Stop and superseding source requests invalidate queued commands. [songloft-org/songloft-player-lynx#29](https://github.com/songloft-org/songloft-player-lynx/issues/29)
+
+验证对象为 `53781e7b92247ec55b39e699c175b68f642504c2` 加本地改动，音频源码与测试差异 SHA-256 前 12 位为 `9999b4584c73`。Linux x86_64 / Node 22.17.1 / pnpm 11.15.1 上，`node --test scripts/__tests__/harmony-audio.node-test.mjs` 在旧实现上有 6 项失败，修复后 13 项通过。覆盖重置前和重置中的播放、暂停后正位置就绪、初始化期间的播放命令、停止取消和旧准备回调。隔离副本移除换源代次判断后，旧回调回归因重播上一首失败。
+
+Verification ran on Linux x86_64 with Node 22.17.1 and pnpm 11.15.1 against `53781e7b92247ec55b39e699c175b68f642504c2` plus the local source and test diff (SHA-256 prefix `9999b4584c73`). `node --test scripts/__tests__/harmony-audio.node-test.mjs` fails six reported checks on the baseline and passes all 13 with the fix. The cases cover play before and during reset, readiness at a nonzero seek position after pause, play during initialization, cancellation on stop, and an old preparation callback. Removing the source generation check in isolation makes the old callback restart the previous track.
+
+`pnpm exec tsc -b`、`pnpm run build`（Lynx 和 Web）、`pnpm test --maxWorkers=5`（4,082 项）、`pnpm run test:release`（102 项）通过。隔离安装没有自动执行 `postinstall`，首次发布工具测试因此在 Web 产物兼容性断言失败。显式执行 `pnpm run postinstall` 后重新构建并通过两套测试。
+
+`pnpm exec tsc -b`, `pnpm run build` (Lynx and Web), `pnpm test --maxWorkers=5` (4,082 tests), and `pnpm run test:release` (102 tests) passed. The isolated install skipped `postinstall`, causing a Web output compatibility assertion to fail in the initial release test. Both suites passed after explicitly running `pnpm run postinstall` and rebuilding.
+
+Not run 为 HarmonyOS HAP 编译、签名和 Pura 70 Pro 真机复测。当前环境缺少 HarmonyOS SDK 与设备，SDK 下载未完成。源码回归使用受控 AVPlayer 适配器。
+
+Not run covers HarmonyOS HAP compilation, signing, and a Pura 70 Pro retest. The environment has no installed HarmonyOS SDK or device, and the SDK download did not complete. The source regression uses a controlled AVPlayer adapter.
+
+<a id="lynx-android-tab-compositing"></a>
+
+## 2026-12-05 · Android 独立版底栏切换 / Android standalone tab transitions
+
+用户报告独立版 dev APK 切换 Tab 仍有蓝线。基线 `dc6ac706` 修正了 SVG 换色，但切换仍绘制独立的全栏 RenderNode + AGSL 透镜。Android 现用共享弹簧移动圆角选中填色，固定胶囊继续绘制原生模糊与材质。旧实现的组件回归因挂载移动透镜失败。候选版通过切换路由、减少透明度和增强对比度的断言。
+
+The standalone Android dev APK still showed a blue line in the user's report. Baseline `dc6ac706` corrected SVG tint updates and still drew a separate full-width RenderNode and AGSL lens during a switch. Android now moves the rounded selection tint with the shared spring over the stationary native blur and capsule material. The baseline regression failed because it mounted the moving lens. The candidate passed the route transition, reduced transparency and increased contrast assertions.
+
+独立版 dev APK 的下载哈希与 GitHub 发布资产一致（SHA-256 前 12 位 `82701ca19298`），包内 `assets/native-host.json` 标记为 `dc6ac706`，构建时间为 2026-12-05 20:10（北京时间）。 [独立版 dev 发布页](https://github.com/songloft-org/songloft-player-lynx/releases/tag/dev)
+
+The standalone dev APK matched the digest of the GitHub release asset (SHA-256 prefix `82701ca19298`). Its embedded `assets/native-host.json` reported `dc6ac706`, built on 2026-12-05 at 12:10 UTC. [Standalone dev release](https://github.com/songloft-org/songloft-player-lynx/releases/tag/dev)
+
+用同一个 Lynx 4.2.0 Debug 宿主在 Android 14 x86_64 / swangle 模拟器上对照两个 JS bundle。TestBridge 测得旧移动透镜为 336 × 64 dp，候选版无该节点，固定模糊层在两版都为 336 × 64 dp。实点首页、曲库、设置并往返，用路由回执和截图确认选中填色落位。查看基线浅色及候选版浅色、深色录屏，均未复现报告的蓝线。待在原设备验证水平线本身。
+
+On an Android 14 x86_64 emulator with swangle, both JS bundles ran in the same Lynx 4.2.0 Debug host. TestBridge measured the old moving lens at 336 × 64 dp. The candidate removed that node and kept the stationary blur at 336 × 64 dp. We tapped Home, Library, and Settings in both directions and checked route acknowledgments and the settled selection fill in screenshots. Frame review of the light baseline and the light and dark candidate did not reproduce the reported line. The original device still needs verification.
+
+同一模拟器另安装原始发布包，以及替换为本次生产 JS 产物后重新签名的同宿主 APK（SHA-256 前 12 位 `b93f7dfd3a94`）。两个包均登录临时后端并实点三个 Tab，停稳时选中与未选中位置的填色采样一致。原始发布包的录屏有透镜边缘，候选包录屏显示圆角填色平移，两段录屏均未见所报水平线。
+
+On the same emulator we also installed the original published APK and the same host re-signed with the candidate production JS bundle (APK SHA-256 prefix `b93f7dfd3a94`). Both signed in to the temporary backend and switched all three tabs. Settled fill samples agreed at selected and unselected positions. The published recording showed the moving lens rim. The candidate recording showed the rounded fill moving. Neither recording reproduced the reported horizontal line.
+
+验证对象为 `dc6ac706` 加本次工作树，模拟器 Debug 候选包 SHA-256 前 12 位为 `e7394fa6f988`。Linux x86_64 / Node 22.17.1 / pnpm 11.15.1 上，`pnpm exec tsc -b`、`pnpm test --maxWorkers=5`（4,082 项）、`pnpm run build`（Lynx 和 Web）及 `pnpm run test:release`（95 项）通过。
+
+Verification used the working tree based on `dc6ac706`. The installed Debug candidate APK SHA-256 starts with `e7394fa6f988`. On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm exec tsc -b`, `pnpm test --maxWorkers=5` (4,082 tests), `pnpm run build` (Lynx and Web), and `pnpm run test:release` (95 checks) passed.
+
+<a id="lynx-android-tab-icon-tint"></a>
+
+## 2026-12-05 · Android 底栏切换时的图标换色 / Android bottom-tab icon tint
+
+旧修复 `b8cada49` 让透镜跟随选中胶囊的实际动画。基线 `34ca4217` 的底栏在切换时仍会重写图标 SVG，Android Lynx 4.2.0 会异步渲染新图并替换软件 drawable。现在窄屏 Android 底栏常驻两种颜色的图标，随选中态更新透明度。使用自带资源的插件图标继续由原有 SVG 或图片渲染。组件回归在旧代码因首页和曲库图标的 SVG 内容变化失败，修复后通过。
+
+Commit `b8cada49` tied the lens to the painted selection animation. Baseline `34ca4217` still rewrote the icon SVGs on tab changes. Android Lynx 4.2.0 rendered each replacement asynchronously and installed it as a software drawable. The narrow Android bar now keeps both tints mounted and changes their opacity on selection. Plugins that supply their own SVG or image still use their original resource. The regression failed against the baseline when Home and Library changed SVG markup and passed with the change.
+
+API 34 x86_64 模拟器使用 swangle，两个包使用同一 v2.13.15 Android 宿主及各自的 JS bundle。实际点按首页、曲库、设置并快速往返。旧版浅色录屏有 5/39 帧图标与文字的选中颜色不同步，修复版采集的 25 帧同步。三个 Tab 停稳后的底栏截图逐像素一致。修复版另核对了 24 帧深色录屏。逐帧查看均未复现所报横线。Android 13 Redmi K40 真机和本地 Gradle 打包仍待验证，打包尝试停在缺少缓存依赖。录屏用来核对所采集的帧，帧数不能用于比较性能。
+
+An API 34 x86_64 emulator with swangle ran both bundles in the same v2.13.15 Android host. We tapped Home, Library, and Settings, including rapid switches. The baseline light recording showed a selection tint mismatch between icon and label in 5 of 39 frames. All 25 captured frames with the change agreed. The three settled tab screenshots matched pixel for pixel within the bottom bar. We also reviewed 24 frames from the fixed build in dark mode. Frame review found no reported horizontal line. The Redmi K40 on Android 13 and a local Gradle assembly remain unverified. Gradle stopped at uncached dependencies. The recordings cover captured frames and provide no frame-rate comparison.
+
+验证对象为 `34ca4217` 加本次工作树，模拟器安装包 SHA-256 前 12 位为 `8f74969d2a5c`。Linux x86_64 / Node 22.17.1 / pnpm 11.15.1 上，`pnpm exec tsc -b`、`pnpm test --maxWorkers=5`（384 个文件、4,082 项）、`pnpm run build`（Lynx 和 Web）及 `pnpm run test:release`（95 项）均通过。
+
+Verification used the working tree based on `34ca4217`. The installed Android APK SHA-256 starts with `8f74969d2a5c`. On Linux x86_64 with Node 22.17.1 and pnpm 11.15.1, `pnpm exec tsc -b`, `pnpm test --maxWorkers=5` (4,082 tests across 384 files), `pnpm run build` (Lynx and Web), and `pnpm run test:release` (95 checks) passed.
+
 <a id="lynx-android-material-tabs"></a>
 
 ## 2026-12-05 · Android 材质分段与底栏切换 / Android material selection and tab transitions

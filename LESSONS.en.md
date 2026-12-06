@@ -1,5 +1,16 @@
 # Lynx Client Development Lessons
 
+### Record HarmonyOS playback intent before resetting the player
+
+- Scope is HarmonyOS `SongloftAudio` at baseline `53781e7b`. Ordinary track switches send `load` followed by `play`. The previous implementation wrote the `autoplay` default after `AVPlayer.reset()` resolved, overwriting play or pause commands that arrived in the meantime.
+- Record the playback intent when the source change starts. Verify the actual host source with an AVPlayer adapter that can block reset, covering commands before and during reset, initial seeking, initialization, and stop. Seen 1× (2026-12-05). [Lynx #29 verification](docs/project/progress.md#lynx-29-harmony-auto-advance)
+- The follow-up review of the same incident delayed `play()`, `reset()`, `prepare()`, and `seekDone` in the adapter. Apply the latest play or pause intent after the pending native transition settles. Verify that stop, position restoration, and late callbacks honor the active source generation. [Follow-up verification](docs/project/progress.md#lynx-29-harmony-transport-followup)
+
+### Reuse rendered SVGs when selecting an Android bottom tab
+
+- Baseline `34ca4217` rewrites SVG content on every selection change. Lynx Android renders it on a background thread and replaces the software drawable. Keep both tints mounted in the bottom bar and switch their opacity. Assert stable SVG nodes and markup across route changes, then inspect the transition frame by frame on a device. Seen 1× (2026-12-05). [Verification](docs/project/progress.md#lynx-android-tab-icon-tint)
+- The same day's standalone Android follow-up still reported the blue line. Verify the commit embedded in the `dev` APK, then check icon tint, moving lens mounting, and stationary bar blur individually. [Follow-up verification](docs/project/progress.md#lynx-android-tab-compositing)
+
 ### Keep the segmented thumb and options in one stacking context
 
 - After Lynx `9ef8fe72` fixed the Web thumb width, the control and options still reported sizes on Android 14, but option labels were invisible and taps did not reach them. Set `z-index: 0` on the outer control and tap each choice on the native Android page. Seen 1× (2026-12-05). [Verification](docs/project/progress.md#lynx-android-material-tabs)

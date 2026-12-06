@@ -1,5 +1,16 @@
 # Lynx 客户端开发经验
 
+### 鸿蒙切歌在重置开始前记录播放意图
+
+- 范围为 HarmonyOS `SongloftAudio`，基线 `53781e7b`。普通切歌先发 `load` 再发 `play`。旧实现等 `AVPlayer.reset()` 完成才写入 `autoplay`，覆盖在此期间到达的播放或暂停命令。
+- 在启动切源时记下播放意图，用实际宿主源码和可阻塞的 AVPlayer 适配器验证重置前、重置中、初始定位、初始化与停止。Seen 1× (2026-12-05)。 [Lynx #29 验证](docs/project/progress.md#lynx-29-harmony-auto-advance)
+- 同一事故的后续审核在受控适配器中延迟 `play()`、`reset()`、`prepare()` 和 `seekDone`。播放或暂停命令等当前原生状态转换结束后再应用最新意图。停止、恢复位置和迟到回调按音源代次验证。 [后续验证](docs/project/progress.md#lynx-29-harmony-transport-followup)
+
+### Android 底栏图标切换时复用已绘制的 SVG
+
+- 基线 `34ca4217` 每次选中态改变都重写 SVG 内容，Lynx Android 会在后台重绘并替换软件图层。底栏保留两种颜色的图标，切换时只更新透明度。用路由切换断言 SVG 节点和内容保持稳定，并在设备上逐帧检查过渡。Seen 1× (2026-12-05)。 [验证记录](docs/project/progress.md#lynx-android-tab-icon-tint)
+- 同日独立版仍收到蓝线反馈。复测要核对 `dev` 安装包内的提交，并分别验证图标换色、移动透镜的挂载和固定底栏的模糊。 [后续验证](docs/project/progress.md#lynx-android-tab-compositing)
+
 ### 分段控件的滑块和选项需要同一个层叠上下文
 
 - Lynx `9ef8fe72` 修复 Web 滑块宽度后，Android 14 中控件和选项仍能量到尺寸，但标签没有绘制，也收不到点按。给外层控件显式设置 `z-index: 0`，再在 Android 原生页面点按每一档。Seen 1× (2026-12-05)。 [验证记录](docs/project/progress.md#lynx-android-material-tabs)
