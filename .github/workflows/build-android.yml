@@ -315,9 +315,13 @@ jobs:
       - name: Verify 4LP UI scale patch landed in bundle
         # 硬校验：设置页 + 插件缩放注入必须真的进了产物，
         # 否则又会出现"构建成功、字体没变"。
+        # 注意：标记只能用字符串字面量。组件/函数名（如 DpiScaleSetting）
+        # 会被打包器 minify 改名，拿它 grep dist 会误报失败——构建其实成功了。
+        # uiScaleDesc 出现在 t('settings.uiScaleDesc') 的调用参数里，
+        # 字符串常量不会被重命名，能稳定证明设置页代码进了 bundle。
         run: |
           set -euo pipefail
-          for marker in __songloft4lpZoomScale 4lp_ui_scale DpiScaleSetting; do
+          for marker in __songloft4lpZoomScale 4lp_ui_scale uiScaleDesc; do
             if ! grep -rl --binary-files=text "$marker" dist >/dev/null; then
               echo "::error::dist 内未找到 $marker，4LP 界面缩放注入没有生效"
               exit 1
