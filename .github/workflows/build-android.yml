@@ -265,6 +265,8 @@ jobs:
           export function buildPluginZoomScript(scale: number): string {
             const value = Number.isFinite(scale) ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale)) : 1
             return `(function () {
+              // 防御：单元测试/非 WebView 环境注入时可能没有 document，直接退出。
+              if (typeof document === 'undefined') return
               if (window.__songloft4lpZoomScale === ${value}) return
               window.__songloft4lpZoomScale = ${value}
               var zoom = ${value}
@@ -288,21 +290,33 @@ jobs:
               FRAME,
               "import { usePluginUrl } from '../data/plugin-url.js'",
               "\nimport { buildPluginZoomScript } from '../domain/plugin-zoom-4lp.js'"
-              "\nimport { readSavedUiScale, uiScaleValue } from '../../../shared/theme/ui-scale-model.js'",
+              "\nimport { DEFAULT_UI_SCALE, readSavedUiScale, uiScaleValue } from '../../../shared/theme/ui-scale-model.js'",
               "buildPluginZoomScript",
+          )
+          # 4lp: 挂载时异步读一次 prefs 缓存到 ref；load 时同步发 eval。
+          # 原因：readSavedUiScale() 是 Promise，若放在 load 回调里 await/then，
+          # 会把 zoom eval 排到宿主 reply 的微任务之后，既抢了 invoke 的 at(-1)
+          # 契约（测试据此执行 reply 脚本），又让测试沙箱执行到含 document 的脚本。
+          inject(
+              FRAME,
+              "  const webviewRef = useRef<NodesRef>(null)",
+              "\n  // 4lp: 设置页倍率缓存，挂载时读一次，load 时同步使用。"
+              "\n  const uiScaleRef = useRef<number>(uiScaleValue(DEFAULT_UI_SCALE))"
+              "\n  useEffect(() => {"
+              "\n    void readSavedUiScale().then((raw) => { uiScaleRef.current = uiScaleValue(raw) })"
+              "\n  }, [])",
+              "uiScaleRef",
           )
           inject(
               FRAME,
               "  const onWebViewLoad = () => {",
               "\n    // 4lp: 插件 H5 跑在原生 WebView，Lynx 的 density 管不到它；"
-              "\n    //      倍率从设置页写入的 prefs 读取，重启后与首页同步。"
+              "\n    //      倍率来自挂载时缓存的 prefs，同步发 eval，不抢占 reply 的 at(-1)。"
               "\n    if (!desktop) {"
-              "\n      void readSavedUiScale().then((raw) => {"
-              "\n        const func = buildPluginZoomScript(uiScaleValue(raw))"
-              "\n        webviewRef.current?.invoke({ method: 'eval', params: { func } }).exec()"
-              "\n      })"
+              "\n      const func = buildPluginZoomScript(uiScaleRef.current)"
+              "\n      webviewRef.current?.invoke({ method: 'eval', params: { func } }).exec()"
               "\n    }",
-              "readSavedUiScale().then",
+              "buildPluginZoomScript(uiScaleRef.current)",
           )
           PY
       - name: Prepare shared metadata (validates v* tag against package.json)
