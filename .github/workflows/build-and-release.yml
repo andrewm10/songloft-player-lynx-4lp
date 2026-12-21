@@ -471,7 +471,20 @@ jobs:
             # Move only the rolling dev tag. Never force-update a versioned tag.
             git tag --force dev "$GITHUB_SHA"
             git push --force origin refs/tags/dev
-            node scripts/publish-dev-release.mjs release-files "$NOTES"
+            if gh release view dev --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release edit dev --repo "$GITHUB_REPOSITORY" --draft=true --title 'Dev build' --notes-file "$NOTES" --prerelease --latest=false
+              gh release upload dev release-files/* --repo "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create dev release-files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title 'Dev build' --notes-file "$NOTES" --prerelease --latest=false
+            fi
+            # Remove legacy assets so downloads cannot mix old and new naming.
+            gh release view dev --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/asset-names.txt"
+            while IFS= read -r name; do
+              if [ ! -f "release-files/$name" ]; then
+                gh release delete-asset dev "$name" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done < "$RUNNER_TEMP/asset-names.txt"
+            gh release edit dev --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           else
             # Existing stable/preview releases are immutable: a rerun fails explicitly.
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
