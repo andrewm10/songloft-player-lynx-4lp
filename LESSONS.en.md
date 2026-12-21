@@ -1,5 +1,32 @@
 # Lynx Client Development Lessons
 
+### Apply the Web Core postinstall patches before isolated verification
+
+- On baseline `a864f1cb` for [songloft-org/songloft#639](https://github.com/songloft-org/songloft/issues/639), an isolated copy of the existing dependencies failed five Web Core scrolling and event binding checks. Running `node scripts/patch-web-core-client.mjs` in the isolated checkout restored all 65 checks in the two affected files, and all 4,126 tests passed on the full rerun. Run the project postinstall when reusing a dependency directory, then stage the browser assets. Seen 1× (2026-12-16). [Verification](docs/project/progress.md#issue-639-previous-track)
+
+### Refresh Android backdrop captures when the window becomes visible
+
+- In a controlled Android 14 test of Lynx `f02287ad`, losing the blur layer's `RenderNode` display list in the background made library text show through the mini player sharply. The SDK normally refreshes when the capture source is marked dirty. A static page and unchanged bounds can leave the invalid cache in use.
+- Force a single capture at the next pre-draw when the window becomes visible. Verify over a static song list by comparing screenshots before going Home and after returning. Seen 1× (2026-12-08). [Verification](docs/project/progress.md#android-mini-player-resume-blur)
+
+### Bind temporary playback metadata ownership to the page and track
+
+- Lynx #31 (`e7b91511`) recorded ownership after awaiting the bridge, so two concurrent requests could both succeed. Advancing the playlist left the previous owner in place. Closing a native plugin page also omitted release.
+- Reserve ownership for the active page before writing. Serialize writes and restores, invalidate old work on track changes, and release only the closing page's ownership. Test track changes through the player store and use a delayed bridge reply to exercise concurrent writes and teardown. Seen 1× (2026-12-08). [Reviewed PR](https://github.com/songloft-org/songloft-player-lynx/pull/31)
+- The same review verified that the legacy iOS selector only writes comments. Plugin capability requires the two-argument layout method. Subscribe to the current host lyric line to keep the restore target up to date when a refresh finds no lyrics. Keep ownership after an explicit clear fails so the caller can retry.
+
+### Start a new track with file-local filters
+
+- The first local fix on Lynx `155effd7` awaited an update to the outgoing track's filters. Injecting an mpv rejection prevented submission of the next `loadfile` command. Pass compatible filters as the file-local `af` option and restore stereo effects when the channel count becomes available. Retry automatic filter changes when the track or channel layout changes, and allow plugins to retry explicitly. Libmpv 0.35.1 loaded a mono file with file-local `af` after rejecting a live filter write. Seen 1× (2026-12-08).
+
+### Check attachment state before retrying a dev release
+
+- GitHub returned HTTP 502 when the `43688563` dev publisher tried to delete the old APK, leaving a draft. Handle each attachment individually, read the draft after a 5xx response, and reuse uploaded attachments with matching SHA-256 digests. Verify every asset from the current build before publishing. The replay covers failed deletion, empty assets, and lost responses after successful operations. Seen 1× (2026-12-06). [Verification](docs/project/progress.md#lynx-dev-release-recovery)
+
+### Mock frame callbacks on the Lynx test background thread
+
+- The Web playlist scrub test on `43688563` intermittently displayed `1 / 130`. `fireEvent` reinstalls background-thread globals before dispatch, overwriting a stub placed directly on `globalThis.requestAnimationFrame`. Mock the frame APIs on `lynxTestingEnv.backgroundThread.globalThis`, run the callback in `act`, and verify that releasing cancels the pending frame. Holding the frame callback reproduced the CI assertion failure. Seen 1× (2026-12-06). [Verification](docs/project/progress.md#lynx-dev-release-recovery)
+
 ### Verify Android scroll indicators on the actual container
 
 - The official `<list>` reference documents `scroll-bar-enable`. The project's Android Lynx 4.2 host needs a custom indicator. In the library's long song lists, use content and viewport sizes from the scroll event to draw a thin indicator that hides at rest. Keep rows interactive with `pointer-events: none`. Playlist jumps by song index use a dedicated slider. Seen 1× (2026-12-06). [Lynx reference](https://lynxjs.org/4.1/api/elements/built-in/list.html#scroll-bar-enable) · [Device comparison](docs/project/progress.md#lynx-library-and-player-refinements)
@@ -14,8 +41,8 @@
 
 - Baseline `34ca4217` rewrites SVG content on every selection change. Lynx Android renders it on a background thread and replaces the software drawable. Keep both tints mounted in the bottom bar and switch their opacity. Assert stable SVG nodes and markup across route changes, then inspect the transition frame by frame on a device. Seen 1× (2026-12-05). [Verification](docs/project/progress.md#lynx-android-tab-icon-tint)
 - The same day's standalone Android follow-up still reported the blue line. Verify the commit embedded in the `dev` APK, then check icon tint, moving lens mounting, and stationary bar blur individually. [Follow-up verification](docs/project/progress.md#lynx-android-tab-compositing)
-- The Redmi K40 reporter saw a line that the recording missed. Compare the same device and APK with animations enabled, disabled, then restored. Check repeated presses on the selected tab and switches to other tabs. Record what the reporter saw separately from the screen recording. [Device comparison](docs/project/progress.md#lynx-android-tab-motion-device)
-- The follow-up used a shared Lynx Motion Mini spring across Android devices. Translate the outer indicator horizontally and resize the inner rounded fill through width and height. Keep the bar glass and icons stationary, with both SVG tints mounted. Manual testing on the Redmi K40 passed at 1× animation scale. When changing this animation, verify the installed APK and tap adjacent, nonadjacent, and already selected tabs. Check deformation, settling, and the blue line by eye and supplement it with frame-by-frame review. [Verification](docs/project/progress.md#lynx-android-tab-motion-device)
+- The reporter using the test phone saw a line that the recording missed. Compare the same device and APK with animations enabled, disabled, then restored. Check repeated presses on the selected tab and switches to other tabs. Record what the reporter saw separately from the screen recording. [Device comparison](docs/project/progress.md#lynx-android-tab-motion-device)
+- The follow-up used a shared Lynx Motion Mini spring across Android devices. Translate the outer indicator horizontally and resize the inner rounded fill through width and height. Keep the bar glass and icons stationary, with both SVG tints mounted. Manual testing on the test phone passed at 1× animation scale. When changing this animation, verify the installed APK and tap adjacent, nonadjacent, and already selected tabs. Check deformation, settling, and the blue line by eye and supplement it with frame-by-frame review. [Verification](docs/project/progress.md#lynx-android-tab-motion-device)
 
 ### Keep the segmented thumb and options in one stacking context
 
@@ -82,7 +109,19 @@
 ### Verify the Web main-thread frame by reading its document
 
 - The device report for [songloft-org/songloft#614](https://github.com/songloft-org/songloft/issues/614) stopped at `mts-not-ready`. Over HTTPS, a script hash policy blocked the inline frame handshake in Lynx `ff1cc86f`. Docker Chrome 121 reproduced the stage and made no app bundle request. The trigger on the original iPhone remains unconfirmed.
-- Check the document marker after the frame's `load` event before starting the bundle. A blocked or empty document can still fire `load`, so verify diagnostics and bundle requests with a document that lacks the marker. Seen 1× (2026-12-04). [Verification](docs/project/progress.md#issue-614-web-mts)
+- On the same iOS 15.4 iPhone, the reporter could start the app in Safari, while FN App 1.38.4 still stopped at `mts-not-ready`. The same-origin document opened the sign-in page from the original FN App entry. The engine loads the realm alongside its assets, checks the document and marker within a deadline, and stops startup on timeout. Suppress the frame's `load` callback and separately serve a document without the marker, checking bundle requests in both cases. Seen 1× (2026-12-04). [Follow-up verification](docs/project/progress.md#issue-614-web-mts-follow-up)
+- The same review verified in Chrome that `frame-src 'none'` allowed the previous `srcdoc` document and blocked the static realm navigation. Try the original document when the static realm is pending, use a shared deadline, and remove the unused iframe. Check the dynamically loaded realm file and its marker in the finished archive. [Review verification](docs/project/progress.md#issue-614-review-follow-up)
+- The reporter then confirmed on the original iPhone that Songloft `8f133e2` and Lynx `9aea7608` fixed the blank screen at startup. [Device confirmation](https://github.com/songloft-org/songloft/issues/614#issuecomment-7475857862)
+
+### Update Web session credentials in a single IndexedDB transaction
+
+- The `#614` follow-up reported 401 responses for missing credentials and no server-side refresh request. The previous version wrote three credential keys in separate transactions and let an access-only session pass startup. Focused regressions reproduced both outcomes.
+- Save or remove the access token, refresh token, and expiry in one IndexedDB transaction. Require both tokens at startup, using the existing storage keys. The reporter saw no further session expiry message over multiple cold starts of their custom build. Seen 1× (2026-12-07). [Report](https://github.com/songloft-org/songloft/issues/614#issuecomment-7468384477)
+- The same review simulated IndexedDB transaction aborts. Retry a credential batch once after an `AbortError`, in order, and report repeat failures to the authentication layer. The current client stays signed out and still attempts server logout. Profile switching and cold startup require the complete pair, and switching restores or clears the active credentials atomically. [Review verification](docs/project/progress.md#issue-614-review-follow-up)
+- A further review interrupted profile switching between credential and address writes. Web must commit the address, profile, and credentials together and verify credential ownership when reading them. Use a successful refresh response immediately and retry persistence separately. Offline logout records a marker containing no credentials and backs it up in independent Cache Storage in secure contexts. [Follow-up verification](docs/project/progress.md#issue-614-session-durability)
+- The same incident's final checks overlap login, logout, expiry, and server switching. They share one session queue, and remote logout uses the address, path, and credential captured from the same session. Cold startup checks sign-out status before restoring online credentials or an offline owner. An unreadable marker keeps the session signed out until a new login succeeds. [Final checks](docs/project/progress.md#issue-614-final-session-checks)
+- The same review checked the transition boundaries. Fetch the active theme pack and preferences after the transition ends, settle an already dispatched refresh before switching servers, and clear the old playback queue in the switch transaction. Verify that the old sign-out marker was removed before reporting sign-in success. On expiry, clear credentials before publishing the new state and retain offline ownership. [Transition checks](docs/project/progress.md#issue-614-transition-edge-checks)
+- Require the complete credential pair before restoring online playback at startup. An expiry marker blocks online session recovery and preserves verified offline ownership. Fetch the theme pack after the switch settles and check the session again before applying the response. [Restore checks](docs/project/progress.md#issue-614-session-restore-checks)
 
 ### Keep the session when refresh fails temporarily
 
@@ -103,7 +142,7 @@
 
 ### Verify Lynx Web plugin upgrades in the original browser session
 
-- The embedded Web host in Songloft v2.13.14 (`a58fe65`) loaded each plugin bundle from a fixed URL, and the server allowed browsers to cache it for a year. Chrome 121 opened MIoT v2026.12.2.2 over a LAN address before upgrading it in place to v2026.12.2.3. The server served the new bytes, yet the original session still threw `isIntercomCommand is not a function`. Clearing the HTTP cache alone restored the voice command panel in the same session. [songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
+- The embedded Web host in Songloft v2.13.14 (`a58fe65`) loaded each plugin bundle from a fixed URL, and the server allowed browsers to cache it for a year. Chrome 121 opened 智能音箱插件 v2026.12.2.2 over a LAN address before upgrading it in place to v2026.12.2.3. The server served the new bytes, yet the original session still threw `isIntercomCommand is not a function`. Clearing the HTTP cache alone restored the voice command panel in the same session. [songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
 - Use the installed plugin's `zip_hash` in the Web frame's bundle URL. Both URL regression tests failed at Lynx baseline `80fc7717`. With the updated Web build, repeating the upgrade in one browser session requested the new hash, expanded the voice command panel, and switched back to conversation monitoring.
 - Changing the old frame's URL when reopening the plugin in the same document raised runtime errors. Use the existing disposal path and wait for it to finish before creating a new frame. The new lifecycle regression found the old element with the previous implementation and passed after the change. Seen 1× (2026-12-03).
 
@@ -125,7 +164,7 @@
 ### Test startup probes with the installed Android HTTP bridge
 
 - Lynx baseline `02cd2c9d` used `HEAD` to probe a plugin ordered first. The installed Android HTTP bridge attached an empty request body, and OkHttp 4.9.0 rejected the request before sending it. The client then treated the plugin as unavailable. The same OkHttp version reproduced the rejection on the JVM, and the regression tests failed on the old client. [songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
-- Use the existing `GET` path for native Android startup probes and send `Range: bytes=0-0` for a Lynx bundle. An Android 14 emulator running the Lynx 4.0 debug host with the updated JS received 206 and one byte from the published MIoT `2026.11.30.1` bundle and cold-started into the plugin. Removing the bundle produced the HTML fallback and opened Home. Restoring it opened MIoT on the next cold start. Seen 1× (2026-11-30).
+- Use the existing `GET` path for native Android startup probes and send `Range: bytes=0-0` for a Lynx bundle. An Android 14 emulator running the Lynx 4.0 debug host with the updated JS received 206 and one byte from the published smart speaker plugin `2026.11.30.1` bundle and cold-started into the plugin. Removing the bundle produced the HTML fallback and opened Home. Restoring it opened smart speaker plugin on the next cold start. Seen 1× (2026-11-30).
 
 ### Check browser support before injecting Web startup styles
 
@@ -192,7 +231,7 @@
 
 ### Refresh Web compatibility layout when styles arrive
 
-- Songloft v2.13.12 Docker with MIoT v2026.11.20.1 reproduced a stacked toolbar and blocked pagination in Firefox ESR 153.6.0. CSS already declared `flex`, while `lynx-computed-display` still held `linear`. The 100-song list had a 6,644 px viewport and the same content height. A wheel gesture left `scrollTop` at zero. [songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
+- Songloft v2.13.12 Docker with 智能音箱插件 v2026.11.20.1 reproduced a stacked toolbar and blocked pagination in Firefox ESR 153.6.0. CSS already declared `flex`, while `lynx-computed-display` still held `linear`. The 100-song list had a 6,644 px viewport and the same content height. A wheel gesture left `scrollTop` at zero. [songloft-org/songloft#589](https://github.com/songloft-org/songloft/issues/589)
 - Refresh compatibility layout attributes when the runtime stylesheet loads and when an app stylesheet is inserted. Use the same published plugin to verify toolbar and search geometry and real pagination requests in both the direct page and the embedded tab. Seen 1× (2026-11-21). [Verification](docs/project/progress.md#firefox-plugin-layout)
 
 ### Reuse the shared settings row layout
@@ -302,7 +341,7 @@
 
 ### PLUGIN-002: closing must cancel socket opens still waiting for credentials
 
-- Scope: MIoT Lynx parent bridge, baseline `88e00646a6c948c3497fbf32eaab3c80f04bdd82` plus this worktree.
+- Scope: smart speaker plugin Lynx parent bridge, baseline `88e00646a6c948c3497fbf32eaab3c80f04bdd82` plus this worktree.
 - Evidence: socketClose completed before secure.get, but its late result still opened a native connection. The actual parent-bridge regression failed before the fix (1 failed/2 passed).
 - Rule and Done right: register frame/socket request identity before awaiting credentials and remove it on close. Check identity after await and in finally so closed connections cannot revive and replacements cannot be cleared. Native/Web share this adapter. Record: miot `docs/en/lynx-migration.md`.
 - Seen 1× (2026-11-16). Host commits explicitly authorized this round; physical devices and iOS/HarmonyOS compilation remain Not run.
@@ -313,7 +352,7 @@
 - Evidence: frames belonged to routed pages and were recreated on library round-trips. Retaining scroll-views inside the plugin cannot preserve search across this boundary. Native-branch tests preserve the exact frame/search; an isolated active-frame-only mutation fails because the old node disappears.
 - Rule: stable Shell owns main-tab frames, hidden pages pause UI polling, and package/update identity, disabling, server scope or Shell teardown dispose instances. Web retention does not prove native retention.
 - Same-batch Web input investigation: echoing input values cannot fix bindings lost before custom-element upgrade; queue in the host and replay after definition. Use real keyboard input and verify the runtime actually served over HTTP. Copying beside the database does not update executable-relative assets. Production-method checks fail 2/3 on the old bundle and pass 3/3 after the patch.
-- Done right: all 3820 tests, 89 release checks and dual/Web builds pass; native device acceptance Not run. See the [record](docs/en/project/bili-plugin-interaction.md). Seen 1× (2026-11-15). Uncommitted/unreleased.
+- Done right: all 3820 tests, 89 release checks and dual/Web builds pass; native device acceptance Not run. See the [record](docs/en/project/media-plugin-interaction.md). Seen 1× (2026-11-15). Uncommitted/unreleased.
 
 ## Scope and Sources
 

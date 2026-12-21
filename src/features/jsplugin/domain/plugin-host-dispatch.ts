@@ -10,6 +10,12 @@ import { getPlaylistApi } from '../../playlist/api/index.js'
 import { useEqStore } from '../../player/store/eq-store.js'
 import { useDlnaStore } from '../../player/store/dlna-store.js'
 import {
+  clearPluginNotificationLyric,
+  getPluginNotificationLyric,
+  hasPluginNotificationLyric,
+  setPluginNotificationLyric,
+} from '../../player/store/plugin-notification-lyric.js'
+import {
   borrowHostPlayback,
   getPluginAudioEffects,
   hasPluginAudioEffects,
@@ -32,10 +38,13 @@ export interface HostCallResult {
 
 export interface PluginHostContext {
   pluginEntryPath?: string
+  notificationLyricPage?: symbol
   isPluginActive?: () => boolean
   pluginNavigation?: (method: string, params: Record<string, unknown>) => void
   pluginOpenUrl?: (url: string) => void | Promise<void>
   confirmedPluginOpenUrl?: (url: string) => Promise<void>
+  savePluginFile?: (base64: string, fileName: string) => Promise<boolean>
+  savePluginFileFromUrl?: (url: string, fileName: string) => Promise<boolean>
   preparePluginVideo?: typeof preparePluginVideoRoute
   preparePluginPlayerUi?: typeof preparePluginPlayerUi
   pluginResourceUrl?: (path: string) => Promise<string>
@@ -155,6 +164,25 @@ async function dispatchPlayer(
         enabled ? bands : undefined,
       )
     }
+
+    case 'getNotificationLyric':
+      return getPluginNotificationLyric(
+        ctx.isPluginActive?.() === true ? ctx.pluginEntryPath : undefined,
+        localAudio(),
+        ctx.notificationLyricPage,
+      )
+
+    case 'setNotificationLyric':
+      return setPluginNotificationLyric(
+        ctx.pluginEntryPath,
+        params.line,
+        params.inTitle,
+        canWriteEffects,
+        ctx.notificationLyricPage,
+      )
+
+    case 'clearNotificationLyric':
+      return clearPluginNotificationLyric(ctx.pluginEntryPath, canWriteEffects, ctx.notificationLyricPage)
 
     case 'setQueue': {
       const songs = await ctx.resolveSongs(songIds(params))
@@ -306,6 +334,27 @@ export async function handlePluginHostCall(
       await open(url)
       return { ok: true, data: null }
     }
+    if (ns === 'plugin' && method === 'saveFile') {
+      const { savePluginFile, savePluginFileFromUrl } = ctx
+      if (ctx.isPluginActive?.() !== true) throw new Error('plugin page is no longer active')
+      const { filename, base64 } = params
+      if (typeof filename !== 'string' || !filename || filename !== filename.trim() ||
+          filename === '.' || filename === '..' || filename.length > 80 || /[\\/:*?"<>|\u0000-\u001f\u007f]/.test(filename))
+        throw new Error('invalid download filename')
+      if (savePluginFileFromUrl) {
+        const url = params.url
+        if (typeof url !== 'string' || !url || url.length > 8192) throw new Error('invalid download URL')
+        return { ok: true, data: await savePluginFileFromUrl(url, filename) }
+      }
+      if (!savePluginFile) throw new Error('saving plugin files is unavailable')
+      const maxBytes = 8 * 1024 * 1024
+      if (typeof base64 !== 'string' || base64.length > Math.ceil(maxBytes / 3) * 4 ||
+          base64.length % 4 !== 0 || /[^A-Za-z0-9+/=]|=[^=]|={3}/.test(base64))
+        throw new Error('invalid download data')
+      const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+      if (base64.length / 4 * 3 - padding > maxBytes) throw new Error('download exceeds 8 MiB')
+      return { ok: true, data: await savePluginFile(base64, filename) }
+    }
     if (ns === 'plugin' && method === 'resourceUrl') {
       if (typeof params.path !== 'string' || !ctx.pluginResourceUrl)
         throw new Error('resource URL unavailable')
@@ -335,7 +384,9 @@ export async function handlePluginHostCall(
             capabilities: [
               'player',
               ...(hasPluginAudioEffects() ? ['player.audioEffects'] : []),
+              ...(hasPluginNotificationLyric() ? ['player.notificationLyric'] : []),
               ...(ctx.confirmedPluginOpenUrl ? ['plugin.openUrl'] : []),
+              ...(ctx.savePluginFile || ctx.savePluginFileFromUrl ? ['plugin.saveFile'] : []),
               ...(ctx.preparePluginVideo ? ['player.openVideo'] : []),
               ...(ctx.preparePluginPlayerUi
                 ? ['player.playerBar', 'player.openPlayer', 'player.openQueue'] : []),

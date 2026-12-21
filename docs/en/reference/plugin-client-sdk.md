@@ -18,6 +18,9 @@ HTML plugins use `@songloft/client-sdk` / `window.SongloftPlugin`; native Lynx p
 | `player` | `pause/togglePlay/next/prev` | Reuse current player actions |
 | `player` | `seek/setVolume/setPlayMode` | Seconds / 0–100; modes are `order/loop/single/random/singlePlay`, with unknown values falling back to `order` |
 | `player` | `playPlaylistById` | Start 10 songs using the playlist's saved sorting, then fill remaining pages; return total, 0 for empty, -1 for load failure |
+| `player` | `getNotificationLyric` | Returns `{ available, active, line, inTitle }`; only the owning plugin sees its own lyric line |
+| `player` | `setNotificationLyric` | Takes `{ line, inTitle }` and writes the line into the system now-playing title read by Bluetooth car kits |
+| `player` | `clearNotificationLyric` | Releases the title and restores the host's current lyric line or song name |
 | `favorite` | `refresh` | With `songId/isFavorited`, update an existing favorite cache; without a cache or complete parameters, reload; never repeat the server write |
 | `cookies` | `get` | Native cookie store name→value map, including HttpOnly; explicitly reject on Web or older shells lacking the method |
 
@@ -27,13 +30,13 @@ Incremental favorite notifications cancel older queries before updating the cach
 
 ## Lynx platform support
 
-| Platform | Open external URL | Play library MV fullscreen | EQ | Reverb / stereo width |
+| Platform | Open external URL | Play library MV fullscreen | EQ | Reverb / width / rotation / dynamics / texture / surround |
 |---|---|---|---|---|
-| Android | Yes | Yes | System equalizer | Media3 PCM, stereo required for widening |
-| iOS | Yes | Yes | File-based media | File-based media with a PCM tap, stereo required for widening |
+| Android | Yes | Yes | System equalizer | Media3 PCM; width, rotation and surround need stereo, dynamics/texture support mono |
+| iOS | Yes | Yes | File-based media | File-based media with a PCM tap; width, rotation and surround need stereo, dynamics/texture support mono |
 | HarmonyOS | Yes | Yes | Pending | Pending |
-| macOS | Yes | Yes | libmpv | libmpv |
-| Windows | Yes | Yes | libmpv | libmpv |
+| macOS | Yes | Yes | libmpv | libmpv (lavfi for dynamics, texture and surround) |
+| Windows | Yes | Yes | libmpv | libmpv (lavfi for dynamics, texture and surround) |
 | Web | From a user click | Host video page | Web Audio | Web Audio |
 
 Use `host.getInfo().capabilities` to check which APIs the current host provides and `getAudioEffects().supported` to check the presets available on the current audio output. Casting disables plugin EQ and fullscreen playback requests. Reverb and widening apply to local output, including Bluetooth speakers. The table describes the current development source. The Android emulator and Chromium verified applying and clearing effects. Tests on arm64 macOS measured PCM from libmpv and Apple’s audio processing chain. The iOS app build and device tests, Windows client tests, and Bluetooth listening remain pending. HarmonyOS host effects are tracked in the [backlog](../../project/bugs.md#harmony-plugin-audio-effects).
@@ -50,6 +53,13 @@ Check `host.getInfo().capabilities` before displaying either control.
 External links accept absolute HTTP and HTTPS URLs. Success means the system accepted the request. An unavailable handler or blocked browser popup returns an error. Trigger browser links from a user click. Fullscreen video accepts a library entry ID with a video track. An already loaded entry retains its position and resumes if paused. A different entry follows the host's Watch MV flow. Closing the video returns to the launching plugin page. The host delivers the acceptance reply before navigation. The video page displays transcoding and media errors. In the browser, the video page's fullscreen button enters browser fullscreen.
 
 For fullscreen video, WebView plugins require the updated server-provided `common.js`. Rebuild native Lynx plugins with an SDK that supports acknowledging the fullscreen reply.
+
+## Saving plugin files
+
+HTML and native Lynx plugins on Android, iOS, and HarmonyOS can call `host.saveFile(url, filename)` in response to a tap. The limit is 8 MiB. The system dialog lets the user choose a location, such as Downloads on Android or a folder in Files on iOS. The promise resolves to `true` after saving, resolves to `false` on cancellation, and rejects on download or save errors.
+
+- HTML plugins check `host.getInfo().capabilities` for `plugin.saveFile` and use a server that provides the updated `common.js`. The WebView uses the page's credentials for same-origin requests. Cross-origin downloads require CORS.
+- Native Lynx plugins import `host` from `@songloft/lynx-plugin-sdk` and check `data.capabilities` through `invokeHost('host', 'getInfo')`. Pass an absolute HTTP(S) URL, a path in the current plugin such as `./api/cover`, or a `/api/v1/...` path on the current server. The host authenticates the initial request to a same-origin Songloft API. The underlying call is `invokeHost('plugin', 'saveFile', { url, filename }, 360000)`.
 
 ## Host player bar and playback screens
 
@@ -70,21 +80,23 @@ Check `host.getInfo().capabilities` for `player.audioEffects`. Apply can fail if
 
 | `player` method | Parameters and result |
 |---|---|
-| `getAudioEffects` | Returns `{ playbackId, supported, applied }`. The ID is visible to the plugin that started this session and is `null` for other callers. Presets appear in `supported.equalizer.presets`, `supported.reverb.presets`, and `supported.stereoWidth.presets`. `applied` is `null` until a plugin effect takes effect. |
-| `applyAudioEffects` | Pass `{ playbackId, effects: { equalizer: { preset: "vocal" } } }` to replace the plugin effects and return the applied configuration. An unsupported effect or preset rejects the entire request. |
+| `getAudioEffects` | Returns `{ playbackId, supported, applied }`. The ID is visible to the plugin that started this session and is `null` for other callers. Presets appear in `supported.equalizer.presets`, `supported.reverb.presets`, `supported.stereoWidth.presets`, `supported.dynamics.presets`, `supported.texture.presets`, and `supported.surround.presets`. Custom EQ ranges appear in `supported.equalizer.bands` and rotation ranges in `supported.rotation`. `applied` contains the plugin effects currently active, or `null` when none are active. |
+| `applyAudioEffects` | Pass `{ playbackId, effects }` to replace the plugin effects and return the applied configuration that is still supported. An unsupported effect, preset or field rejects the entire request. |
 | `clearAudioEffects` | Pass `{ playbackId }` to restore the user's effects while playback continues. Repeated clears are accepted within the same valid session. |
 
-Choose `room` or `hall` for reverb and `subtle` or `wide` for stereo width. An `effects` object can combine these presets with EQ. Each successful call replaces the entire plugin profile. A rejected request preserves the previous profile. Use `supported` to display the available presets. Effects bypass incompatible sources and resume on a compatible source in the same session.
+Choose `room` or `hall` for reverb, `subtle` or `wide` for stereo width, `light` / `medium` / `heavy` for dynamics, `vinyl` / `tube` / `tape` for texture, and `virtual51` / `cinema` for surround. An `effects` object can combine them with EQ. Custom EQ uses `equalizer: { bands: number[] }`: exactly 10 bands from -12 to 12 dB, ordered 31/62/125/250/500/1k/2k/4k/8k/16k Hz. Rotation uses `rotation: { rateHz, depth }` with ranges 0.05–2 Hz and 0–1; only these two fields are accepted. Each successful call replaces the entire plugin profile. A rejected request preserves the previous profile. Effects bypass incompatible sources and resume on a compatible source in the same session.
 
-Requests containing reverb or widening reserve output headroom for the active EQ and may sound quieter. With an explicit EQ preset, the host budgets for that preset. Spatial-only requests preserve and budget for the user EQ.
+Requests containing reverb, widening, dynamics, texture or surround reserve output headroom for the active EQ and may sound quieter. With an explicit EQ configuration, the host budgets for that configuration. Effect-only requests preserve and budget for the user EQ.
 
 ```ts
 const { playbackId, supported } = await player.getAudioEffects()
-if (playbackId && supported.reverb?.presets.includes('hall') &&
-    supported.stereoWidth?.presets.includes('wide')) {
+if (playbackId && supported.equalizer?.bands && supported.rotation) {
   await player.applyAudioEffects({
     playbackId,
-    effects: { reverb: { preset: 'hall' }, stereoWidth: { preset: 'wide' } },
+    effects: {
+      equalizer: { bands: [1, -1, 0.5, 2.5, 3, 2, 0, 0, 0, 0] },
+      rotation: { rateHz: 0.16, depth: 0.9 },
+    },
   })
 }
 ```
@@ -95,11 +107,34 @@ A plugin starts a session with `play(id)`, `setQueue`, or `playPlaylistById`. Ef
 
 The host must be playing to start a borrowed session. Pausing preserves an existing borrowed session. Reaching the end of the queue clears it.
 
-WebView plugins can use `player` from `@songloft/client-sdk` or `window.SongloftPlugin.player`. Both `@songloft/client-sdk@2.25.0` and `@songloft/lynx-plugin-sdk@2.25.0` include stereo-width types. The host implements the audio processing. Native Lynx plugins call methods such as `invokeHost('player', 'getAudioEffects')` and inspect `ok`, `data`, and `error`.
+WebView plugins can use `player` from `@songloft/client-sdk` or `window.SongloftPlugin.player`. Both SDKs now declare every effect above; the host reports what the current output supports. Native Lynx plugins call methods such as `invokeHost('player', 'getAudioEffects')` and inspect `ok`, `data`, and `error`.
 
 A debug APK on an Android 14 emulator with WebView 113 verified starting playback from the plugin, applying EQ, retaining it across track changes, clearing it without stopping playback, and host EQ taking precedence. AudioFlinger reported the equalizer disabled, enabled, and disabled again in the same output session.
 
 The external URL and fullscreen APIs were verified on an Android 14 emulator and in Chromium. Android opened the system browser, entered fullscreen at 12 seconds, and returned to the plugin while playback continued. Chromium verified opening a browser tab from a plugin click, applying and clearing EQ, opening a library video, and returning to the plugin page. Desktop host tests covered applying a temporary preset and restoring the user's EQ settings.
+
+## Plugin car Bluetooth lyrics
+
+Available when `host.getInfo().capabilities` contains `player.notificationLyric`. Android, iOS, and HarmonyOS require a native shell that supports both notification lyric layouts. The host already writes the current lyric line into the system now-playing info. This interface lets a plugin temporarily take over that line for an independent car-kit lyrics switch or its own lyric source.
+
+| `player` method | Parameters and result |
+|---|---|
+| `getNotificationLyric` | No parameters. Returns `{ available, active, line, inTitle }`. `active` indicates ownership by the current active page. `line` can be `null` when there is no plugin lyric text. |
+| `setNotificationLyric` | Takes `{ line, inTitle }`. `line` is a string or `null` (blank means `null`), and `inTitle` defaults to `true`. Returns the `{ line, inTitle }` submitted to the native media session. |
+| `clearNotificationLyric` | No parameters. Returns `{ cleared: true/false }`; releases the title and restores the host's current lyric line or song name. |
+
+One active plugin page can own the title at a time. Writes from other pages are rejected. The host releases the title when the user leaves the plugin page, the plugin is disabled or removed, the song changes, playback stops, or casting starts. A page can request ownership again after reopening or changing songs. Host lyrics keep scrolling on the phone while the plugin owns the title.
+
+Bluetooth has no dedicated lyrics field. This reuses the title field that normally carries the song name, so the car shows one line at a time; horizontal scrolling depends on the head unit. A head unit that only reads the title once per track will not show mid-song updates.
+
+```ts
+const info = await host.getInfo()
+if (!info.capabilities.includes('player.notificationLyric')) return
+
+await player.setNotificationLyric({ line: 'current lyric line', inTitle: true })
+// ...plugin updates line as playback progresses...
+await player.clearNotificationLyric()
+```
 
 ## Transport and platforms
 

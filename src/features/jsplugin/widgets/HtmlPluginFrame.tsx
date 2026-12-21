@@ -5,12 +5,13 @@ import { continueHostBack } from '../../../core/navigation/back-controller.js'
 import { useBackHandler } from '../../../shared/nav/use-back-handler.js'
 import { dispatchBack } from '../../../shared/nav/back-stack.js'
 import { StartupPluginFailure } from '../../../shared/nav/startup-plugin.js'
-import { openURL } from '../../../native/native-platform.js'
+import { canSavePluginFile, openURL, savePluginFile } from '../../../native/native-platform.js'
 import {
   getWebviewModule,
   setWebviewBridgeHandlers,
 } from '../../../native/web-webview.js'
 import { usePlayerStore } from '../../player/store/index.js'
+import { endPluginNotificationLyric } from '../../player/store/plugin-notification-lyric.js'
 import {
   handlePluginHostCall,
   playerStateToJson,
@@ -64,6 +65,7 @@ export function HtmlPluginFrame({ entryPath, isTabEntry, active = true }: {
   }
   const webviewRef = useRef<NodesRef>(null)
   const nativePageGeneration = useRef(0)
+  const notificationLyricPage = useRef(Symbol()).current
   const nativeReplies = useRef(createPluginReplyGate()).current
   useEffect(() => {
     nativePageGeneration.current++
@@ -72,6 +74,10 @@ export function HtmlPluginFrame({ entryPath, isTabEntry, active = true }: {
       nativeReplies.clear()
     }
   }, [src, nativeReplies])
+  useEffect(() => {
+    if (isWeb || !active || !src) return
+    return () => { void endPluginNotificationLyric(entryPath, notificationLyricPage) }
+  }, [active, entryPath, isWeb, notificationLyricPage, src])
   const backBridgeRef = useRef<ReturnType<typeof createPluginBackBridge> | null>(null)
   const canPluginBackRef = useRef(false)
   const [canPluginBack, setCanPluginBack] = useState(false)
@@ -322,8 +328,10 @@ export function HtmlPluginFrame({ entryPath, isTabEntry, active = true }: {
       const generation = nativePageGeneration.current
       const callerContext = Object.create(hostContext) as PluginHostContext
       callerContext.pluginEntryPath = entryPath
+      callerContext.notificationLyricPage = notificationLyricPage
       callerContext.isPluginActive = () =>
         activeRef.current && !!node && webviewRef.current === node && generation === nativePageGeneration.current
+      if (canSavePluginFile()) callerContext.savePluginFile = savePluginFile
       void handlePluginHostCall(call, callerContext).then(result => {
         if (!node || webviewRef.current !== node || generation !== nativePageGeneration.current) return
         const reply = JSON.stringify({

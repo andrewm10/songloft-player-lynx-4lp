@@ -18,6 +18,9 @@ HTML 插件使用 `@songloft/client-sdk` / `window.SongloftPlugin`；原生 Lynx
 | `player` | `pause/togglePlay/next/prev` | 复用当前播放器动作 |
 | `player` | `seek/setVolume/setPlayMode` | 秒 / 0–100；模式支持 `order/loop/single/random/singlePlay`，未知模式回退 `order` |
 | `player` | `playPlaylistById` | 按歌单保存的排序先播 10 首，后台分页补齐；返回总数，空歌单返回 0，加载失败返回 -1 |
+| `player` | `getNotificationLyric` | 返回 `{ available, active, line, inTitle }`；只有当前拥有标题的插件能读到自己的歌词行 |
+| `player` | `setNotificationLyric` | 传 `{ line, inTitle }`，把歌词写进系统「正在播放」标题，车机蓝牙读到的就是这一行 |
+| `player` | `clearNotificationLyric` | 释放标题，恢复宿主当前歌词行或歌名 |
 | `favorite` | `refresh` | 带 `songId/isFavorited` 时更新已有收藏缓存，无缓存或无完整参数时重新加载；不重复写服务端 |
 | `cookies` | `get` | 原生 Cookie store 的 name→value 映射，含 HttpOnly；Web 明确拒绝，旧原生壳缺方法时明确拒绝 |
 
@@ -27,13 +30,13 @@ HTML 插件使用 `@songloft/client-sdk` / `window.SongloftPlugin`；原生 Lynx
 
 ## Lynx 平台支持
 
-| 平台 | 打开外链 | 全屏播放曲库 MV | EQ | 混响 / 立体声展宽 |
+| 平台 | 打开外链 | 全屏播放曲库 MV | EQ | 混响 / 展宽 / 旋转 / 压缩 / 质感 / 环绕 |
 |---|---|---|---|---|
-| Android | 支持 | 支持 | 系统均衡器 | Media3 PCM，展宽需要双声道 |
-| iOS | 支持 | 支持 | 文件媒体 | 支持 PCM tap 的文件媒体，展宽需要双声道 |
+| Android | 支持 | 支持 | 系统均衡器 | Media3 PCM；展宽、旋转、环绕需要双声道，压缩/质感支持单声道 |
+| iOS | 支持 | 支持 | 文件媒体 | PCM tap 文件媒体；展宽、旋转、环绕需要双声道，压缩/质感支持单声道 |
 | HarmonyOS | 支持 | 支持 | 待接入 | 待接入 |
-| macOS | 支持 | 支持 | libmpv | libmpv |
-| Windows | 支持 | 支持 | libmpv | libmpv |
+| macOS | 支持 | 支持 | libmpv | libmpv（压缩、质感、环绕用 lavfi） |
+| Windows | 支持 | 支持 | libmpv | libmpv（压缩、质感、环绕用 lavfi） |
 | Web | 用户点击发起 | 宿主视频页 | Web Audio | Web Audio |
 
 插件以 `host.getInfo().capabilities` 判断当前宿主是否提供接口，再以 `getAudioEffects().supported` 判断当前音频输出可用的预设。投屏期间无可用 EQ，也不能从插件打开宿主全屏视频。混响和展宽只面向本机输出，包含蓝牙音箱。上表对应开发中的源码。Android 模拟器和 Chromium 已走通应用与清除。macOS arm64 的 libmpv 和 Apple 音频处理链已测量 PCM。iOS 安装包与设备、Windows 客户端和蓝牙听音待验收。HarmonyOS 当前尚无宿主音效，见[待办](../project/bugs.md#harmony-plugin-audio-effects)。
@@ -50,6 +53,13 @@ HTML 插件使用 `@songloft/client-sdk` / `window.SongloftPlugin`；原生 Lynx
 外链只接收绝对 HTTP 或 HTTPS URL。系统接受打开请求后调用成功，浏览器拦截弹窗或系统无法打开时返回错误。浏览器插件应从用户点击发起。视频接收带视频轨的曲库条目 ID。当前条目已加载时保持进度并在暂停时继续播放。切换到另一条目使用宿主的「观看 MV」流程，关闭视频回到发起调用的插件页。宿主先交付受理回执再切换页面。视频页负责显示转码和媒体错误。浏览器系统全屏由视频页内的全屏按钮触发。
 
 WebView 全屏需要提供新版 `common.js` 的服务端，原生 Lynx 插件需用支持新回执的 SDK 重新构建。
+
+## 插件保存文件
+
+Android、iOS 和 HarmonyOS 上的 HTML 与原生 Lynx 插件均可在用户点击后调用 `host.saveFile(url, filename)`，上限为 8 MiB。系统保存对话框允许用户选择位置，例如 Android 的「下载」或 iOS「文件」中的目录。成功返回 `true`，取消返回 `false`，下载或保存失败时抛出错误。
+
+- HTML 插件通过 `host.getInfo().capabilities` 检查 `plugin.saveFile`，并使用提供新版 `common.js` 的服务端。WebView 同源请求沿用页面凭据，跨源请求需允许 CORS。
+- 原生 Lynx 插件从 `@songloft/lynx-plugin-sdk` 导入 `host`，通过 `invokeHost('host', 'getInfo')` 查看 `data.capabilities`。可传绝对 HTTP(S) URL、当前插件路径（如 `./api/cover`）或当前服务器的 `/api/v1/...` 路径。宿主为同源 Songloft API 的初始请求提供认证。底层调用为 `invokeHost('plugin', 'saveFile', { url, filename }, 360000)`。
 
 ## 宿主播放栏与播放页面
 
@@ -70,21 +80,23 @@ WebView 全屏需要提供新版 `common.js` 的服务端，原生 Lynx 插件�
 
 | `player` 方法 | 参数及结果 |
 |---|---|
-| `getAudioEffects` | 返回 `{ playbackId, supported, applied }`。`playbackId` 只对发起此会话的插件可见，其他情况为 `null`。预设列表位于 `supported.equalizer.presets`、`supported.reverb.presets` 和 `supported.stereoWidth.presets`，未应用插件音效时 `applied` 为 `null`。 |
-| `applyAudioEffects` | 传 `{ playbackId, effects: { equalizer: { preset: "vocal" } } }`，一次替换插件音效，返回应用成功的配置。不支持的效果或预设使整个请求失败。 |
+| `getAudioEffects` | 返回 `{ playbackId, supported, applied }`。`playbackId` 只对发起此会话的插件可见，其他情况为 `null`。预设列表位于 `supported.equalizer.presets`、`supported.reverb.presets`、`supported.stereoWidth.presets`、`supported.dynamics.presets`、`supported.texture.presets` 和 `supported.surround.presets`；自定义曲线范围在 `supported.equalizer.bands`，旋转范围在 `supported.rotation`。`applied` 只包含当前生效的插件音效，没有生效项时为 `null`。 |
+| `applyAudioEffects` | 传 `{ playbackId, effects }`，一次替换插件音效，返回实际应用且当前能力支持的配置。不支持的效果、预设、字段或参数使整个请求失败。 |
 | `clearAudioEffects` | 传 `{ playbackId }`，恢复用户原有音效并继续播放。同一有效会话内可以重复调用。 |
 
-混响选 `room` 或 `hall`，立体声展宽选 `subtle` 或 `wide`。三种音效可以放在同一个 `effects` 对象中。每次成功调用替换整组插件音效，失败保留上一组配置。按 `supported` 展示选项。切换到不兼容媒体时暂时跳过该音效，回到兼容媒体后恢复。
+混响选 `room` 或 `hall`，立体声展宽选 `subtle` 或 `wide`，动态压缩选 `light` / `medium` / `heavy`，声音质感选 `vinyl` / `tube` / `tape`，虚拟环绕选 `virtual51` / `cinema`。这些效果可以放在同一个 `effects` 对象中。自定义 EQ 用 `equalizer: { bands: number[] }`，固定 10 段，每段 `-12…12` dB，顺序为 31/62/125/250/500/1k/2k/4k/8k/16k Hz。声像旋转用 `rotation: { rateHz, depth }`，范围 `0.05…2` Hz 与 `0…1`；只接受这两个字段。每次成功调用替换整组插件音效，失败保留上一组配置。按 `supported` 展示选项。切换到不兼容媒体时暂时跳过该音效，回到兼容媒体后恢复。
 
-调用包含混响或展宽时，宿主会根据当前生效的 EQ 留出输出余量，音量可能降低。显式传入 EQ 预设时以该预设计算，只传混响或展宽时保留用户 EQ 并以它计算。
+调用包含混响、展宽、压缩、质感或环绕时，宿主会根据当前生效的 EQ 留出输出余量，音量可能降低。显式传入 EQ 配置时以该配置计算；只传其他效果时保留用户 EQ 并以它计算。
 
 ```ts
 const { playbackId, supported } = await player.getAudioEffects()
-if (playbackId && supported.reverb?.presets.includes('hall') &&
-    supported.stereoWidth?.presets.includes('wide')) {
+if (playbackId && supported.equalizer?.bands && supported.rotation) {
   await player.applyAudioEffects({
     playbackId,
-    effects: { reverb: { preset: 'hall' }, stereoWidth: { preset: 'wide' } },
+    effects: {
+      equalizer: { bands: [1, -1, 0.5, 2.5, 3, 2, 0, 0, 0, 0] },
+      rotation: { rateHz: 0.16, depth: 0.9 },
+    },
   })
 }
 ```
@@ -95,11 +107,34 @@ if (playbackId && supported.reverb?.presets.includes('hall') &&
 
 首次借用需要宿主处于播放状态。暂停会保留已经借到的会话，队列播放结束会清除会话。
 
-WebView 使用 `@songloft/client-sdk` 的 `player`，也可以使用 `window.SongloftPlugin.player`。`@songloft/client-sdk@2.25.0` 与 `@songloft/lynx-plugin-sdk@2.25.0` 均提供展宽的类型定义，实际音效由宿主实现。Lynx 原生插件能通过 `invokeHost('player', 'getAudioEffects')` 等方法调用，检查返回的 `ok`、`data` 和 `error`。
+WebView 使用 `@songloft/client-sdk` 的 `player`，也可以使用 `window.SongloftPlugin.player`。两个 SDK 都提供上述效果的类型定义；实际可用项由宿主按当前输出报告。Lynx 原生插件能通过 `invokeHost('player', 'getAudioEffects')` 等方法调用，检查返回的 `ok`、`data` 和 `error`。
 
 Android 14 模拟器和 WebView 113 的调试包验证了插件启动播放、应用 EQ、切歌保留、清除后继续播放以及宿主 EQ 接管。AudioFlinger 在同一输出会话中报告均衡器依次关闭、启用、关闭。
 
 外链和全屏接口在 Android 14 模拟器和 Chromium 中验证。Android 打开系统浏览器，从 12 秒处切入全屏并返回原插件，播放继续。Chromium 验证了插件点击打开浏览器标签页、应用与清除 EQ、打开曲库 MV 和返回插件页。桌面宿主测试覆盖了插件临时预设及恢复用户设置。
+
+## 插件车载蓝牙歌词
+
+`host.getInfo().capabilities` 含 `player.notificationLyric` 时可用。Android、iOS 和 HarmonyOS 需要支持两种通知歌词布局的原生壳。宿主本来就会把当前歌词写进系统「正在播放」信息；这个接口让插件临时接管那一行，用来做独立的车载蓝牙歌词开关或自己的歌词源。
+
+| `player` 方法 | 参数及结果 |
+|---|---|
+| `getNotificationLyric` | 无参数，返回 `{ available, active, line, inTitle }`。`active` 表示当前活动页面是否拥有标题。`line` 可为 `null`，表示当前没有插件歌词。 |
+| `setNotificationLyric` | 传 `{ line, inTitle }`。`line` 为字符串或 `null`（空串等同 `null`），`inTitle` 默认 `true`。返回已提交给原生媒体会话的 `{ line, inTitle }`。 |
+| `clearNotificationLyric` | 无参数，返回 `{ cleared: true/false }`；释放标题，恢复宿主当前歌词行或歌名。 |
+
+标题同一时刻只归一个活动插件页面所有，其他页面的写入会被拒绝。离开插件页、禁用或删除插件、切歌、停止播放或切换投屏时，宿主自动释放标题。再次进入插件页或切歌后可重新申请接管。接管期间，手机端继续滚动宿主歌词。
+
+蓝牙协议本身没有歌词字段。这里复用的是平时传歌名的标题字段，所以车机一次只显示一句；是否横向滚动由车机决定。车机若只在切歌时读取一次标题，播放中更新不会显示。
+
+```ts
+const info = await host.getInfo()
+if (!info.capabilities.includes('player.notificationLyric')) return
+
+await player.setNotificationLyric({ line: '当前歌词', inTitle: true })
+// ...插件自行按进度更新 line...
+await player.clearNotificationLyric()
+```
 
 ## 传输和平台
 

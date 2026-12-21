@@ -5,6 +5,9 @@ import { usePlayerStore } from '../../player/store/index.js'
 import { handlePluginHostCall, playerStateToJson, pluginPlayerStateChanged, type PluginHostContext } from '../domain/plugin-host-dispatch.js'
 import { createPluginReplyGate } from '../domain/plugin-host-reply.js'
 import { pluginHostContext } from '../domain/plugin-host-context.js'
+import { getAudio, setAudioForTests } from '../../../native/audio-facade.js'
+import { NativeSongloftAudio, type SongloftAudioNativeModule } from '../../../native/native-audio.js'
+import { endPluginNotificationLyric } from '../../player/store/plugin-notification-lyric.js'
 
 const h = vi.hoisted(() => ({ playlist: vi.fn(), favorite: vi.fn() }))
 vi.mock('../../playlist/api/index.js', () => ({ getPlaylistApi: () => ({
@@ -423,6 +426,42 @@ test('the external URL call waits for the OS handoff and reports unsupported and
     .toEqual({ ok: false, error: 'could not open external URL' })
 })
 
+test('file save is scoped to the active supported plugin and returns the picker result', async () => {
+  const savePluginFile = vi.fn(async () => false)
+  const android = { ...ctx, savePluginFile, isPluginActive: () => true }
+  const request = (filename: string, base64 = 'AP+AKg==') => ({
+    ns: 'plugin', method: 'saveFile', params: { filename, base64 },
+  })
+  const info = { ns: 'host', method: 'getInfo' }
+  expect((await handlePluginHostCall(info, android)).data).toMatchObject({
+    capabilities: expect.arrayContaining(['plugin.saveFile']),
+  })
+  expect((await handlePluginHostCall(info, ctx)).data).toMatchObject({ capabilities: ['player'] })
+  expect(await handlePluginHostCall(request('cover.png'), ctx)).toMatchObject({ ok: false })
+  expect(await handlePluginHostCall(request('cover.png'), { ...android, isPluginActive: () => false }))
+    .toMatchObject({ ok: false })
+  expect(await handlePluginHostCall(request('../cover.png'), android)).toMatchObject({ ok: false })
+  expect(await handlePluginHostCall(request('cover.png', 'bad!'), android)).toMatchObject({ ok: false })
+  expect(savePluginFile).not.toHaveBeenCalled()
+  expect(await handlePluginHostCall(request('封面.png'), android)).toEqual({ ok: true, data: false })
+  expect(savePluginFile).toHaveBeenCalledWith('AP+AKg==', '封面.png')
+  savePluginFile.mockResolvedValueOnce(true)
+  expect(await handlePluginHostCall(request('封面.png'), android)).toEqual({ ok: true, data: true })
+})
+
+test('native Lynx frames use URL saves and advertise the capability', async () => {
+  const savePluginFileFromUrl = vi.fn(async () => true)
+  const native = { ...ctx, savePluginFileFromUrl, isPluginActive: () => true }
+  const request = { ns: 'plugin', method: 'saveFile', params: { url: './api/cover', filename: '封面.png' } }
+  expect((await handlePluginHostCall({ ns: 'host', method: 'getInfo' }, native)).data).toMatchObject({
+    capabilities: expect.arrayContaining(['plugin.saveFile']),
+  })
+  expect(await handlePluginHostCall(request, native)).toEqual({ ok: true, data: true })
+  expect(savePluginFileFromUrl).toHaveBeenCalledWith('./api/cover', '封面.png')
+  expect(await handlePluginHostCall({ ...request, params: { filename: 'cover.png', base64: '' } }, native))
+    .toMatchObject({ ok: false, error: 'invalid download URL' })
+})
+
 test('fullscreen waits for the correlated plugin receipt and preserves the current video position', async () => {
   vi.stubGlobal('SystemInfo', { platform: 'Android' })
   vi.stubGlobal('NativeModules', { SongloftVideo: {} })
@@ -478,7 +517,9 @@ test('plugin playback UI opens after the reply, stays on the same queue and reje
   const invoke = (method: string) => handlePluginHostCall({ ns: 'player', method }, host)
   const gate = createPluginReplyGate()
   expect(await handlePluginHostCall({ ns: 'host', method: 'getInfo' }, host))
-    .toMatchObject({ data: { capabilities: ['player', 'player.playerBar', 'player.openPlayer', 'player.openQueue'] } })
+    .toMatchObject({ data: { capabilities: expect.arrayContaining([
+      'player', 'player.playerBar', 'player.openPlayer', 'player.openQueue',
+    ]) } })
   expect(await invoke('openPlayer')).toMatchObject({ ok: false, error: 'no current song' })
 
   await call('setQueue', { ids: [1, 2] })
@@ -499,4 +540,235 @@ test('plugin playback UI opens after the reply, stays on the same queue and reje
   await reply.afterReply?.()
   expect(openPlayer).toHaveBeenCalledOnce()
   expect(await invoke('openQueue')).toMatchObject({ ok: false })
+})
+
+test('plugin can apply a custom 10-band EQ curve through the native gains channel', async () => {
+  let mask = 9 // equalizer + custom bands
+  const write = vi.fn((_: string, reply: (ok: boolean) => void) => reply(true))
+  vi.stubGlobal('NativeModules', { SongloftAudio: {
+    getPluginAudioEffects: (reply: (m: number) => void) => reply(mask),
+    setPluginAudioEffects: write,
+  } })
+  const ownedCall = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'custom-eq', isPluginActive: () => true,
+    })
+  try {
+    await ownedCall('setQueue', { ids: [1, 2] })
+    const { data } = await ownedCall('getAudioEffects')
+    expect(data).toMatchObject({ supported: { equalizer: {
+      presets: expect.arrayContaining(['vocal']),
+      bands: { count: 10, min: -12, max: 12 },
+    } } })
+    const { playbackId } = data as { playbackId: string }
+    const curve = [1, -1, 0.5, 2.5, 3, 2, 0, 0, 0, 0]
+    const effects = { equalizer: { bands: curve } }
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toEqual({ ok: true, data: effects })
+    const profile = JSON.parse(write.mock.calls[0][0])
+    expect(profile.gains).toEqual(curve)
+    expect(profile.spatial).toBe(null)
+    expect(await ownedCall('getAudioEffects')).toMatchObject({ data: { applied: effects } })
+
+    // out-of-range band and wrong length must be rejected before reaching native
+    expect(await ownedCall('applyAudioEffects', {
+      playbackId, effects: { equalizer: { bands: [...curve.slice(0, 9), 99] } },
+    })).toMatchObject({ ok: false })
+    expect(await ownedCall('applyAudioEffects', {
+      playbackId, effects: { equalizer: { bands: curve.slice(0, 9) } },
+    })).toMatchObject({ ok: false })
+    expect(write).toHaveBeenCalledTimes(1)
+
+    // capability can be withheld at runtime; a downgrade from custom bands
+    // to presets must also disappear from the acknowledgement.
+    mask = 1
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toMatchObject({ ok: false })
+    expect(await ownedCall('getAudioEffects')).toMatchObject({ data: { applied: null } })
+  } finally {
+    usePlayerStore.getState().clearPlaylist()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('plugin can apply time-varying stereo rotation and it is rejected without the capability', async () => {
+  let mask = 23 // equalizer(1) + reverb(2) + width(4) + rotation(16)
+  let appliedMask: number | undefined
+  const write = vi.fn((_: string, reply: (ok: boolean) => void) => reply(true))
+  vi.stubGlobal('NativeModules', { SongloftAudio: {
+    getPluginAudioEffects: (reply: (supported: number, applied?: number) => void) => reply(mask, appliedMask),
+    setPluginAudioEffects: write,
+  } })
+  const ownedCall = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'rotation', isPluginActive: () => true,
+    })
+  try {
+    await ownedCall('setQueue', { ids: [1, 2] })
+    const { data } = await ownedCall('getAudioEffects')
+    expect(data).toMatchObject({ supported: { rotation: { rate: [0.05, 2], depth: [0, 1] } } })
+    const { playbackId } = data as { playbackId: string }
+    const effects = { rotation: { rateHz: 0.16, depth: 0.9 } }
+    // The query and write can straddle a stereo -> mono change; the write must
+    // re-check the capability instead of trusting the earlier `supported`.
+    mask = 7
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toMatchObject({ ok: false })
+    mask = 23
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toEqual({ ok: true, data: effects })
+    const profile = JSON.parse(write.mock.calls[0][0])
+    expect(profile.spatial.rotation).toEqual({ rateHz: 0.16, depth: 0.9 })
+
+    // invalid rotation configs must be rejected locally
+    for (const bad of [
+      { rateHz: 0, depth: 0.9 }, { rateHz: 3, depth: 0.5 },
+      { rateHz: 0.16, depth: -0.1 }, { rateHz: 0.16, depth: 2 },
+      { rateHz: '0.16', depth: 0.9 },
+      { rateHz: 1, depth: 0.5, phase: 42 },
+    ]) {
+      expect(await ownedCall('applyAudioEffects', { playbackId, effects: { rotation: bad } }))
+        .toMatchObject({ ok: false })
+    }
+    expect(write).toHaveBeenCalledTimes(1)
+
+    // Desktop can still support rotation after a failed filter restore.
+    appliedMask = 7
+    expect(await ownedCall('getAudioEffects')).toMatchObject({ data: {
+      supported: { rotation: { rate: [0.05, 2], depth: [0, 1] } }, applied: null,
+    } })
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toEqual({ ok: true, data: effects })
+    appliedMask = 23
+    expect(await ownedCall('getAudioEffects')).toMatchObject({ data: { applied: effects } })
+
+    mask = 7
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toMatchObject({ ok: false })
+    // Unsupported effects are hidden from readback even while retained internally.
+    expect(await ownedCall('getAudioEffects')).toMatchObject({ data: { applied: null } })
+  } finally {
+    usePlayerStore.getState().clearPlaylist()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('plugin can apply dynamics, texture and virtual surround as one native profile', async () => {
+  let mask = 255
+  const write = vi.fn((_: string, reply: (ok: boolean) => void) => reply(true))
+  vi.stubGlobal('NativeModules', { SongloftAudio: {
+    getPluginAudioEffects: (reply: (m: number) => void) => reply(mask),
+    setPluginAudioEffects: write,
+  } })
+  const ownedCall = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'full-dsp', isPluginActive: () => true,
+    })
+  try {
+    await ownedCall('setQueue', { ids: [1, 2] })
+    const { data } = await ownedCall('getAudioEffects')
+    expect(data).toMatchObject({ supported: {
+      dynamics: { presets: ['light', 'medium', 'heavy'] },
+      texture: { presets: ['vinyl', 'tube', 'tape'] },
+      surround: { presets: ['virtual51', 'cinema'] },
+    } })
+    const { playbackId } = data as { playbackId: string }
+    const effects = {
+      dynamics: { preset: 'medium' },
+      texture: { preset: 'vinyl' },
+      surround: { preset: 'virtual51' },
+    }
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toEqual({ ok: true, data: effects })
+    const profile = JSON.parse(write.mock.calls[0][0])
+    expect(profile.spatial.dynamics).toMatchObject({ thresholdDb: -18, ratio: 4 })
+    expect(profile.spatial.texture).toMatchObject({ drive: 1.1, noise: 0.012 })
+    expect(profile.spatial.surround).toMatchObject({ delayMs: 23, rearGain: 0.32 })
+
+    for (const bad of [
+      { dynamics: { preset: 'extreme' } },
+      { texture: { preset: 'cassette' } },
+      { surround: { preset: 'surround71' } },
+    ]) {
+      expect(await ownedCall('applyAudioEffects', { playbackId, effects: bad }))
+        .toMatchObject({ ok: false })
+    }
+    expect(write).toHaveBeenCalledTimes(1)
+
+    mask = 7
+    expect(await ownedCall('applyAudioEffects', { playbackId, effects })).toMatchObject({ ok: false })
+  } finally {
+    usePlayerStore.getState().clearPlaylist()
+    vi.unstubAllGlobals()
+  }
+})
+
+test('a plugin can own the Bluetooth car lyric title and only its owner can clear it', async () => {
+  vi.stubGlobal('SystemInfo', { platform: 'Android' })
+  const audio = getAudio()
+  const write = vi.fn().mockResolvedValue(undefined)
+  audio.notificationLyricWriter = write
+  const owned = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'car-lyrics', isPluginActive: () => true,
+    })
+  const other = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'another-plugin', isPluginActive: () => true,
+    })
+  const inactive = (method: string, params?: Record<string, unknown>) =>
+    handlePluginHostCall({ ns: 'player', method, params }, {
+      ...ctx, pluginEntryPath: 'car-lyrics', isPluginActive: () => false,
+    })
+  try {
+    await endPluginNotificationLyric()
+    write.mockClear()
+    expect(await handlePluginHostCall({ ns: 'host', method: 'getInfo' }, ctx))
+      .toMatchObject({ data: { capabilities: expect.arrayContaining(['player.notificationLyric']) } })
+    expect(await owned('getNotificationLyric'))
+      .toMatchObject({ data: { available: true, active: false, line: null } })
+
+    expect(await owned('setNotificationLyric', { line: '  from plugin  ', inTitle: false }))
+      .toEqual({ ok: true, data: { line: 'from plugin', inTitle: false } })
+    expect(write).toHaveBeenLastCalledWith('from plugin', false)
+    expect(await owned('getNotificationLyric'))
+      .toMatchObject({ data: { active: true, line: 'from plugin', inTitle: false } })
+
+    expect(await other('getNotificationLyric'))
+      .toMatchObject({ data: { active: false, line: null } })
+    expect(await other('setNotificationLyric', { line: 'hijack' }))
+      .toMatchObject({ ok: false, error: expect.stringContaining('another plugin') })
+    expect(await inactive('setNotificationLyric', { line: 'stale' }))
+      .toMatchObject({ ok: false })
+    expect(await inactive('getNotificationLyric'))
+      .toMatchObject({ data: { active: false, line: null } })
+    expect(await inactive('clearNotificationLyric')).toMatchObject({ ok: false })
+    expect(write).toHaveBeenCalledTimes(1)
+
+    write.mockRejectedValueOnce(new Error('lyric bridge refused restore'))
+    expect(await owned('clearNotificationLyric')).toMatchObject({ ok: false, error: 'lyric bridge refused restore' })
+    expect(await owned('getNotificationLyric')).toMatchObject({ data: { active: true, line: 'from plugin' } })
+    expect(await owned('clearNotificationLyric')).toEqual({ ok: true, data: { cleared: true } })
+    expect(write).toHaveBeenLastCalledWith(null, true)
+    expect(await owned('getNotificationLyric')).toMatchObject({ data: { active: false, line: null } })
+  } finally {
+    await endPluginNotificationLyric()
+    delete audio.notificationLyricWriter
+    vi.unstubAllGlobals()
+  }
+})
+
+test.each([true, false])('legacy lyric selector present=%s still lacks car title capability', async (legacy) => {
+  vi.stubGlobal('SystemInfo', { platform: 'iOS' })
+  const original = getAudio()
+  const legacyWrite = vi.fn()
+  const native = legacy ? { updateNotificationLyric: legacyWrite } : {}
+  setAudioForTests(new NativeSongloftAudio(native as unknown as SongloftAudioNativeModule, null))
+  const caller = { ...ctx, platform: 'ios', pluginEntryPath: 'car', isPluginActive: () => true }
+  try {
+    const info = await handlePluginHostCall({ ns: 'host', method: 'getInfo' }, caller)
+    expect(info.data).not.toMatchObject({ capabilities: expect.arrayContaining(['player.notificationLyric']) })
+    const write = await handlePluginHostCall({ ns: 'player', method: 'setNotificationLyric', params: { line: 'line' } }, caller)
+    expect(write).toMatchObject({ ok: false, error: 'notification lyrics are unavailable' })
+    expect(await handlePluginHostCall({ ns: 'player', method: 'getNotificationLyric' }, caller))
+      .toMatchObject({ data: { available: false, active: false } })
+    expect(legacyWrite).not.toHaveBeenCalled()
+  } finally {
+    await endPluginNotificationLyric()
+    setAudioForTests(original)
+    vi.unstubAllGlobals()
+  }
 })

@@ -43,6 +43,14 @@ vi.mock('../data/lyric-source.js', async (importOriginal) => {
 import type { Song } from '../../../models/song.js'
 import type { LyricPayload } from '../../library/api/index.js'
 import { useLyricStore } from '../store/lyric-store.js'
+import { getAudio } from '../../../native/audio-facade.js'
+import {
+  endPluginNotificationLyric,
+  getPluginNotificationLyric,
+  resetPluginNotificationLyric,
+  setPluginNotificationLyric,
+  updateHostNotificationLyric,
+} from '../store/plugin-notification-lyric.js'
 import { loadPlaybackState, savePlaybackState } from '../data/playback-persistence.js'
 import { ApiError } from '../../../core/network/http-client.js'
 import { cacheIdentity, cacheNamespace } from '../domain/cache-identity.js'
@@ -318,5 +326,111 @@ describe('syncPosition', () => {
 
     useLyricStore.getState().syncPosition(2_600)
     expect(useLyricStore.getState().currentIndex).toBe(1)
+  })
+
+  test('a plugin-owned car title suppresses host writes and restores the latest line', async () => {
+    vi.stubGlobal('SystemInfo', { platform: 'Android' })
+    useLyricStore.getState().setNotificationLyricInTitle(true)
+    const audio = getAudio()
+    const write = vi.spyOn(audio, 'updateNotificationLyric').mockResolvedValue()
+    audio.notificationLyricWriter = (line, inTitle) => audio.updateNotificationLyric(line, inTitle)
+    try {
+      await useLyricStore.getState().loadForSong(song(), async () => PAYLOAD)
+      useLyricStore.getState().syncPosition(1_200)
+      await vi.waitFor(() => expect(write).toHaveBeenCalled())
+      expect(write).toHaveBeenLastCalledWith('first', true)
+
+      await setPluginNotificationLyric('car-plugin', 'from plugin', false, () => true)
+      expect(write).toHaveBeenLastCalledWith('from plugin', false)
+      write.mockClear()
+
+      // The host keeps tracking for the phone UI and for the restore point,
+      // but must not overwrite the plugin-owned title on the car kit.
+      useLyricStore.getState().syncPosition(2_600)
+      expect(useLyricStore.getState().currentIndex).toBe(1)
+      expect(write).not.toHaveBeenCalled()
+
+      await endPluginNotificationLyric('car-plugin')
+      expect(write).toHaveBeenCalledExactlyOnceWith('second', true)
+    } finally {
+      await endPluginNotificationLyric()
+      delete audio.notificationLyricWriter
+      write.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('reserves the title before a write and discards a pending claim when its page closes', async () => {
+    vi.stubGlobal('SystemInfo', { platform: 'Android' })
+    let complete!: () => void
+    const writing = new Promise<void>(resolve => { complete = resolve })
+    const audio = getAudio()
+    const write = vi.fn().mockReturnValueOnce(writing).mockResolvedValue(undefined)
+    audio.notificationLyricWriter = write
+    const page = Symbol('plugin page')
+    try {
+      const first = setPluginNotificationLyric('first', 'one', true, () => true, page)
+      updateHostNotificationLyric('host', false)
+      const interrupted = expect(first).rejects.toThrow('plugin page is no longer active')
+      await vi.waitFor(() => expect(write).toHaveBeenCalledWith('one', true))
+      await expect(setPluginNotificationLyric('second', 'two', true, () => true))
+        .rejects.toThrow('owned by another plugin')
+      await expect(endPluginNotificationLyric('first', Symbol('other page'))).resolves.toEqual({ cleared: false })
+      const closed = endPluginNotificationLyric('first', page)
+      complete()
+      await interrupted
+      await closed
+      expect(getPluginNotificationLyric('first', true, page).active).toBe(false)
+      expect(write.mock.calls).toEqual([['one', true], ['host', false]])
+    } finally {
+      complete()
+      await endPluginNotificationLyric()
+      delete audio.notificationLyricWriter
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('a track change supersedes a queued restore of the previous host lyrics', async () => {
+    vi.stubGlobal('SystemInfo', { platform: 'Android' })
+    const audio = getAudio()
+    const write = vi.fn().mockResolvedValue(undefined)
+    audio.notificationLyricWriter = write
+    try {
+      await setPluginNotificationLyric('car', 'plugin', true, () => true)
+      updateHostNotificationLyric('old track lyric', true)
+      const close = endPluginNotificationLyric('car')
+      resetPluginNotificationLyric()
+      await close
+      expect(write.mock.calls).toEqual([['plugin', true], [null, true]])
+    } finally {
+      await endPluginNotificationLyric()
+      delete audio.notificationLyricWriter
+      vi.unstubAllGlobals()
+    }
+  })
+
+  test('refreshing the current song to empty lyrics clears the restore target', async () => {
+    vi.stubGlobal('SystemInfo', { platform: 'Android' })
+    const audio = getAudio()
+    const write = vi.fn().mockResolvedValue(undefined)
+    audio.notificationLyricWriter = write
+    try {
+      const track = song()
+      const store = useLyricStore.getState()
+      store.setNotificationLyricInTitle(true)
+      await store.loadForSong(track, async () => PAYLOAD)
+      store.syncPosition(1_200)
+      await setPluginNotificationLyric('car', 'plugin', true, () => true)
+      defaultFetcherMock.mockResolvedValue({})
+      await store.refetch(track)
+      expect(useLyricStore.getState().lyrics).toEqual([])
+      expect(write).toHaveBeenCalledExactlyOnceWith('plugin', true)
+      await endPluginNotificationLyric('car')
+      expect(write.mock.calls).toEqual([['plugin', true], [null, true]])
+    } finally {
+      await endPluginNotificationLyric()
+      delete audio.notificationLyricWriter
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -1,5 +1,32 @@
 # Lynx 客户端开发经验
 
+### 隔离验证前运行 Web Core 的 postinstall 补丁
+
+- [songloft-org/songloft#639](https://github.com/songloft-org/songloft/issues/639) 基线 `a864f1cb`。复制已有依赖目录验证时，Web Core 的滚动回退及事件绑定检查共 5 项失败。在隔离目录执行 `node scripts/patch-web-core-client.mjs` 后，两个受影响的测试文件 65 项通过，全量复跑 4,126 项通过。复用依赖目录时，先执行项目的 postinstall，再复制浏览器产物。Seen 1× (2026-12-16)。 [验证记录](docs/project/progress.md#issue-639-previous-track)
+
+### Android 模糊层回到前台时要重新采样
+
+- Lynx `f02287ad` 在 Android 14 的受控回归中，后台丢失模糊层的 `RenderNode` 显示列表后，曲库文字会清晰地透过迷你播放器。SDK 的常规刷新依赖采样源被标记为脏。同一个页面和同样的位置可以一直复用已经失效的缓存。
+- 窗口恢复可见后，在下一次 pre-draw 强制重采样一次。验收时将迷你播放器叠在静止的歌曲列表上，再比较切到桌面前及切回后的截图。Seen 1×（2026-12-08）。 [验证记录](docs/project/progress.md#android-mini-player-resume-blur)
+
+### 播放元数据的临时接管需要绑定页面和歌曲
+
+- Lynx #31（`e7b91511`）在等待桥接回执后才登记占用，两个并发请求能够同时成功。播放列表切到下一首后，前一首仍由插件接管。原生页面关闭路径也缺少释放。
+- 在异步写入前为活动页面登记占用。将写入和恢复串行化，切歌时使旧操作失效。页面关闭只释放该页面的占用。用真实播放器 Store 验证切歌，以延迟桥接覆盖并发写入和关闭。Seen 1×（2026-12-08）。 [审查对象](https://github.com/songloft-org/songloft-player-lynx/pull/31)
+- 同次复审确认：旧 iOS 选择器只写入 comments，插件能力需探测双参数布局接口。用歌词 Store 的当前行订阅同步恢复目标，覆盖同一首歌刷新到空歌词。显式清除写入失败时保留占用，供调用方重试。
+
+### 新曲用文件级滤镜配置开始播放
+
+- Lynx `155effd7` 的本地首轮修复先等待旧曲滤镜恢复。注入 mpv 拒绝更新后，新曲的 `loadfile` 未提交。把兼容滤镜放进 `loadfile` 的 `af` 参数，声道就绪后再恢复立体声效果。同一声道失败时按声道或曲目变化重新尝试，插件可以显式重试。libmpv 0.35.1 验证拒绝旧曲滤镜后仍能用文件级 `af` 加载单声道文件。Seen 1×（2026-12-08）。
+
+### 重试 dev 发布前核对附件状态
+
+- `43688563` 的 dev 发布在删除旧 APK 时收到 GitHub API HTTP 502，留下草稿。逐个处理附件，在 5xx 后读取草稿状态，复用 SHA-256 一致的已上传附件。公开前核对当前构建的全部附件。故障重放覆盖删除失败、空附件以及已完成操作的响应丢失。Seen 1× (2026-12-06)。 [验证记录](docs/project/progress.md#lynx-dev-release-recovery)
+
+### 在 Lynx 测试的后台线程安装帧回调替身
+
+- `43688563` 的 Web 歌单拖动用例偶发读到 `1 / 130`。`fireEvent` 派发前会恢复后台线程的全局对象，直接替换 `globalThis.requestAnimationFrame` 会被覆盖。替换 `lynxTestingEnv.backgroundThread.globalThis` 上的帧 API，在 `act` 中明确执行回调，并验证松手取消待处理帧。受控推迟帧回调复现了 CI 的同一断言。Seen 1× (2026-12-06)。 [验证记录](docs/project/progress.md#lynx-dev-release-recovery)
+
 ### Android 滚动位置提示要按实际容器验证
 
 - 官方 `<list>` 文档列出 `scroll-bar-enable`，在本项目的 Android Lynx 4.2 宿主上需要自行绘制。曲库歌曲长列表依据 `scroll` 事件的内容和视口尺寸绘制细指示条，停稳隐藏，并通过 `pointer-events: none` 保持行可操作。歌单按歌曲序号快跳继续走独立滑块。Seen 1× (2026-12-06)。 [Lynx 文档](https://lynxjs.org/4.1/api/elements/built-in/list.html#scroll-bar-enable) · [真机对照](docs/project/progress.md#lynx-library-and-player-refinements)
@@ -14,8 +41,8 @@
 
 - 基线 `34ca4217` 每次选中态改变都重写 SVG 内容，Lynx Android 会在后台重绘并替换软件图层。底栏保留两种颜色的图标，切换时只更新透明度。用路由切换断言 SVG 节点和内容保持稳定，并在设备上逐帧检查过渡。Seen 1× (2026-12-05)。 [验证记录](docs/project/progress.md#lynx-android-tab-icon-tint)
 - 同日独立版仍收到蓝线反馈。复测要核对 `dev` 安装包内的提交，并分别验证图标换色、移动透镜的挂载和固定底栏的模糊。 [后续验证](docs/project/progress.md#lynx-android-tab-compositing)
-- Redmi K40 真机上，用户肉眼看到录屏未收录的闪线。用同一设备、同一 APK 按开启、关闭、恢复动画顺序对照，并分别点当前 Tab 与切换到其他 Tab。保留肉眼回报和录屏的两份结论。 [真机对照](docs/project/progress.md#lynx-android-tab-motion-device)
-- 同一问题的后续验证采用 Android 共用的 Lynx Motion Mini 弹簧，外层只做水平位移，内层只改圆角填色的宽高。底栏玻璃与图标保持静止，保留两种 SVG 颜色的节点。Redmi K40 在动画倍率 1× 下手点复测通过。改动动画时核对已装 APK，手点相邻 Tab、跨 Tab 和当前 Tab，分别检查缩放、回弹与蓝线。录屏逐帧检查作为肉眼复测的补充。 [验收记录](docs/project/progress.md#lynx-android-tab-motion-device)
+- 测试手机 真机上，用户肉眼看到录屏未收录的闪线。用同一设备、同一 APK 按开启、关闭、恢复动画顺序对照，并分别点当前 Tab 与切换到其他 Tab。保留肉眼回报和录屏的两份结论。 [真机对照](docs/project/progress.md#lynx-android-tab-motion-device)
+- 同一问题的后续验证采用 Android 共用的 Lynx Motion Mini 弹簧，外层只做水平位移，内层只改圆角填色的宽高。底栏玻璃与图标保持静止，保留两种 SVG 颜色的节点。测试手机 在动画倍率 1× 下手点复测通过。改动动画时核对已装 APK，手点相邻 Tab、跨 Tab 和当前 Tab，分别检查缩放、回弹与蓝线。录屏逐帧检查作为肉眼复测的补充。 [验收记录](docs/project/progress.md#lynx-android-tab-motion-device)
 
 ### 分段控件的滑块和选项需要同一个层叠上下文
 
@@ -82,7 +109,19 @@
 ### 用实际文档确认 Web 主线程 iframe 已就绪
 
 - [songloft-org/songloft#614](https://github.com/songloft-org/songloft/issues/614) 的真机报告停在 `mts-not-ready`。Docker Chrome 121 在 HTTPS 下使用脚本哈希策略，拦截了 Lynx `ff1cc86f` 的 iframe 内联握手脚本，复现同一阶段，应用 bundle 未收到请求。原 iPhone 的触发条件待确认。
-- 监听 iframe 的 `load`，并读取预期文档的标记后再启动 bundle。拦截或空白文档也可能触发 `load`，所以用不含标记的文档核对诊断和 bundle 请求。Seen 1× (2026-12-04)。[验证记录](docs/project/progress.md#issue-614-web-mts)
+- 报告者在同一台 iOS 15.4 iPhone 上验证 Safari 可启动，飞牛 App 1.38.4 仍停在 `mts-not-ready`。同源静态文档方案在飞牛 App 原入口打开了登录页。引擎从自身资源目录加载 realm，限时读取标记和文档结构，超时结束本次启动。验证时分别抑制 iframe 的 `load` 回调和返回无标记文档，并核对 bundle 请求。Seen 1× (2026-12-04)。 [后续验证](docs/project/progress.md#issue-614-web-mts-follow-up)
+- 同次复审用 Chrome 对照发现，`frame-src 'none'` 允许原来的 `srcdoc`，却拦截静态 realm 导航。静态文档未就绪时尝试原来的文档方式，保留同一启动时限并移除未采用的 iframe。在成品归档校验中明确检查运行时加载的 realm 文件及其标记。 [复审验证](docs/project/progress.md#issue-614-review-follow-up)
+- 报告者随后在原 iPhone 上确认 Songloft `8f133e2` 和 Lynx `9aea7608` 修复了启动白屏。 [真机确认](https://github.com/songloft-org/songloft/issues/614#issuecomment-7475857862)
+
+### Web 会话凭证在一个 IndexedDB 事务中更新
+
+- `#614` 后续报告的 401 缺少认证头，且服务端没收到刷新请求。旧版把三个凭证键写到三个事务，仅存 access token 的会话仍能通过启动检查。定向回归重现了三次写事务和不完整会话放行。
+- IndexedDB 用单事务保存或移除 access token、refresh token 和有效期。启动进入首页前要求两枚令牌都存在，兼容现有键。报告者复测其定制构建时，多次冷启动未再遇到会话失效提示。Seen 1× (2026-12-07)。 [报告](https://github.com/songloft-org/songloft/issues/614#issuecomment-7468384477)
+- 同次复审模拟 IndexedDB 事务中止。凭证批次遇到 `AbortError` 时排队重试一次，重复失败须传到会话层。当前客户端保持已退出并继续尝试服务端注销。服务器切换与冷启动按完整令牌对判定，切换时原子恢复或清除活跃凭证。 [复审验证](docs/project/progress.md#issue-614-review-follow-up)
+- 再次复审发现，单批写两枚令牌仍可能在地址保存前中断。Web 应在同一事务提交地址、档案和凭证，并在读取时核对凭证归属。服务端刷新成功后立即启用新令牌，单独重试落盘。离线注销先写不含凭证的退出标记，安全上下文用独立的 Cache Storage 备份。 [后续验收](docs/project/progress.md#issue-614-session-durability)
+- 同次故障的收尾验收覆盖登录、注销、过期和切换互相交错。它们共用会话队列，远端注销使用同一会话中取得的地址、路径和凭证。冷启动恢复在线会话和离线身份都要检查退出状态。退出标记不可读时保留退出状态，重新登录后才允许恢复。 [收尾验收](docs/project/progress.md#issue-614-final-session-checks)
+- 同次复审补验会话边界。登录后等会话切换结束再获取主题和偏好，切换服务器前等已发出的刷新落定，切换事务一并清除旧播放队列。重新登录必须核对旧退出标记已清除，过期处理先清除令牌再发布状态，并保留离线身份。 [边界验证](docs/project/progress.md#issue-614-transition-edge-checks)
+- 冷启动恢复在线队列也要校验完整令牌对。过期标记阻止恢复在线会话，保留已验证的离线身份。主题包在切换完成后加载，响应落地前校验会话仍然有效。 [恢复验证](docs/project/progress.md#issue-614-session-restore-checks)
 
 ### 刷新令牌的临时故障应保留会话
 
@@ -103,7 +142,7 @@
 
 ### 用原浏览器会话验证 Lynx Web 插件升级
 
-- Songloft v2.13.14（`a58fe65`）的嵌入 Web 宿主从固定 URL 加载插件 bundle，服务端允许缓存一年。Chrome 121 通过局域网地址先打开 MIoT v2026.12.2.2，再原地升级到 v2026.12.2.3。服务器已提供新版字节，原会话仍报 `isIntercomCommand is not a function`。仅清除 HTTP 缓存后，同一会话可以展开口令。[songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
+- Songloft v2.13.14（`a58fe65`）的嵌入 Web 宿主从固定 URL 加载插件 bundle，服务端允许缓存一年。Chrome 121 通过局域网地址先打开 智能音箱插件 v2026.12.2.2，再原地升级到 v2026.12.2.3。服务器已提供新版字节，原会话仍报 `isIntercomCommand is not a function`。仅清除 HTTP 缓存后，同一会话可以展开口令。[songloft-org/songloft-plugin-miot#157](https://github.com/songloft-org/songloft-plugin-miot/issues/157#issuecomment-7352490407)
 - Web 子帧使用已安装插件的 `zip_hash` 生成版本 URL。Lynx 基线 `80fc7717` 的两项 URL 回归失败。接入修复后的 Web 构建，用同一浏览器会话重复升级，子帧请求带新哈希的 URL，可以展开口令并切回「监听对话与索引」。
 - 页内重开时，直接改旧子帧的 URL 触发了运行时异常。沿用已有销毁流程，等旧子帧释放后再创建新实例。新增生命周期回归在旧实现下仍看到旧节点，修复后通过。Seen 1× (2026-12-03)。
 
@@ -125,7 +164,7 @@
 ### 启动探测要覆盖已安装的 Android HTTP 桥
 
 - Lynx 基线 `02cd2c9d` 在插件排第一时发送 `HEAD`。现有 Android HTTP 桥为该方法创建空请求体，OkHttp 4.9.0 在构建请求时就拒绝，启动因此误判插件不可用。用同版 OkHttp 在 JVM 复现了拒绝，新回归在旧实现下也失败。[songloft-org/songloft#598](https://github.com/songloft-org/songloft/issues/598)
-- Android 原生启动探测使用已有的 `GET` 路径，Lynx bundle 请求带 `Range: bytes=0-0`。Android 14 模拟器上的 Lynx 4.0 调试宿主换入本次 JS 后，正式 MIoT `2026.11.30.1` 返回 206 和 1 字节，冷启动进入智能音箱。临时移除 bundle 时，服务端返回 HTML，客户端回退到首页，恢复文件后再次冷启动可进入 MIoT。Seen 1×（2026-11-30）。
+- Android 原生启动探测使用已有的 `GET` 路径，Lynx bundle 请求带 `Range: bytes=0-0`。Android 14 模拟器上的 Lynx 4.0 调试宿主换入本次 JS 后，正式智能音箱插件 `2026.11.30.1` 返回 206 和 1 字节，冷启动进入智能音箱。临时移除 bundle 时，服务端返回 HTML，客户端回退到首页，恢复文件后再次冷启动可进入智能音箱插件。Seen 1×（2026-11-30）。
 
 ### Web 启动样式按浏览器能力注入
 
@@ -230,7 +269,7 @@
 ### LYRIC-003 在实际歌词字段与播放入口验证逐字解析
 
 - 播放歌词 Store 和逐字 LRC 解析使用基线 `f624965610b21fab03d8aec33b08d34cb90a1cba` 验证。[songloft-org/songloft-player#54](https://github.com/songloft-org/songloft-player/issues/54)
-- 原解析器的尖括号单测可通过，但 Store 只在 `lxlyric` 分支调用它。旧实现的四项新增回归分别暴露行内单方括号、洛雪相对偏移、双括号及歌词字段选择问题。
+- 原解析器的尖括号单测可通过，但 Store 只在 `lxlyric` 分支调用它。旧实现的四项新增回归分别暴露行内单方括号、行内相对偏移、双括号及歌词字段选择问题。
 - 普通 `.lrc` 旁挂歌词经 `lyric` 字段传输，专用 `lxlyric` 有可用逐字时间时优先。使用真实格式夹具走 Store、缓存和播放器，保留普通 LRC 连续行首标签的重复语义。
 - 2026-12-03，PR #25 的保存路径把方括号和尖括号一起替换掉，逐字歌词写回后失去时间标签。保存回归应断言实际 PUT 的歌词字段，再解析写出的文本，核对时间顺序、词级标签及重复行。PUT 会替换整份歌词，须携带现有陪衬字段，即使播放器当前使用的是另一轨歌词。[验证记录](docs/project/progress.md#lynx-pr25-follow-up)
 - Seen 2× (2026-11-18, 2026-12-03)。
@@ -302,7 +341,7 @@
 
 ### PLUGIN-002：关闭连接必须取消仍在等待凭据的开连请求
 
-- 范围：MIoT Lynx 父桥，基线 `88e00646a6c948c3497fbf32eaab3c80f04bdd82` 加本轮工作树。
+- 范围：智能音箱插件 Lynx 父桥，基线 `88e00646a6c948c3497fbf32eaab3c80f04bdd82` 加本轮工作树。
 - 证据：异步 secure.get 尚未完成时，socketClose 已执行，随后仍创建原生连接；新增实际父桥测试在修复前 1 失败/2 通过。
 - 规则与 Done right：开连前记录 frame/socket 请求身份，关闭时删除；凭据 await 后及 finally 均核对同一身份，不能复活已关闭连接或清理替代请求。Web 与原生共用同一个适配器；记录见 miot 插件 `docs/lynx-migration.md`。
 - Seen 1× (2026-11-16)。本轮用户明确授权提交主程序；物理设备、iOS/HarmonyOS 编译 Not run。
@@ -313,7 +352,7 @@
 - 证据：原 frame 在路由页面内，曲库往返必然重建；只修插件内部 scroll-view 不能保留搜索。原生分支组件回归验证同一 frame 和搜索状态，隔离破坏为只渲染当前 frame 后因原节点丢失失败。
 - 规则：主导航 frame 生命周期归属稳定 Shell，隐藏时暂停界面轮询；版本/更新时间、停用、服务器作用域和 Shell 退出均清理。Web 的现有保留机制不能外推到原生。
 - 同批 Web 输入排查：自定义元素升级前丢失的事件绑定不能靠界面反写值修复；宿主缓存绑定并在定义就绪后重放。执行真实键盘输入，并核对 HTTP 实际返回的运行时哈希；复制到数据库目录不代表可执行文件目录的资源已更新。生产方法的旧包对照 2/3 失败，修复后 3/3 通过。
-- Done right：3820 项、89 项发布检查及双包/Web 构建通过，原生真机未验；详见[验证记录](docs/project/bili-plugin-interaction.md)。Seen 1× (2026-11-15)。未提交或发布。
+- Done right：3820 项、89 项发布检查及双包/Web 构建通过，原生真机未验；详见[验证记录](docs/project/media-plugin-interaction.md)。Seen 1× (2026-11-15)。未提交或发布。
 
 ## 范围与来源
 
